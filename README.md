@@ -1,23 +1,22 @@
 # cube — UNISIS S3 Cubes CLI
 
-CLI pour interroger les cubes SQLite de la plateforme **UNISIS S3** (Statistiques en Self-Service) de l'Université de Lausanne.
+CLI pour interroger les cubes de la plateforme **UNISIS S3** (Statistiques en Self-Service) de l'Université de Lausanne. Les données sont lues dans le lac DuckLake UNISIS, par le service HTTP `semantic`.
 
 ## Fonctionnalités
 
 - **Catalogue et exploration** — Parcours progressif des cubes disponibles, avec recherche par regex insensible aux accents
-- **Requêtes structurées** — Agrégation, filtrage, tri et limitation via des flags typés (pas besoin d'écrire du SQL)
-- **SQL brut** — Pour les requêtes complexes impossibles à exprimer avec les flags
-- **Synchronisation** — Téléchargement incrémental depuis Google Cloud Storage avec vérification CRC32C et validation post-sync de chaque cube
-- **Chiffrement** — Les cubes sont chiffrés avec AES-256-CBC sur GCS et déchiffrés lors de la synchronisation
+- **Requêtes structurées** — Mesures, dimensions, filtres, segments, tri et limite via des flags typés (pas besoin d'écrire du SQL)
+- **SQL en lecture seule** — Sur les tables du lac, pour le groupe UNISIS
+- **Trois lignes** — PROD par défaut, DEV et TST sur option
+- **Serveur MCP** — `cube mcp serve` sert `schema`, `query` et `sql` comme outils MCP
 
 ## Prérequis
 
-- [Google Cloud SDK](https://cloud.google.com/sdk) (`gcloud`) — pour la synchronisation
-
-Avant la première synchronisation :
+- [Google Cloud SDK](https://cloud.google.com/sdk) (`gcloud`) — pour le jeton d'identité
 
 ```bash
-gcloud auth application-default login
+gcloud auth login                         # compte UNIL : lecture des cubes
+gcloud auth application-default login     # seulement pour 'cube feedback'
 ```
 
 ## Installation
@@ -55,60 +54,201 @@ just fmt          # Formate le code
 just bump patch   # Bump de version, commit, tag
 ```
 
+## Lignes du lac
+
+Chaque ligne a son service `semantic`. `cube` lit PROD par défaut.
+
+| Ligne | Option | URL du service |
+|-------|--------|----------------|
+| PROD | (défaut) | `https://semantic.internal` |
+| DEV | `--dev` | `https://semantic-dev.internal` |
+| TST | `--tst` | `https://semantic-tst.internal` |
+
+`--dev` et `--tst` s'excluent. L'option `--service <url>`, puis la variable
+`CUBE_SERVICE_URL`, remplacent l'URL de la ligne (une valeur vide compte comme absente) ;
+`--dev` ou `--tst` donné en même temps est alors sans effet, et `cube` le signale sur stderr.
+
+```bash
+cube schema                    # PROD
+cube --dev schema              # DEV
+cube --tst query etudiants --measure etudiants --filter semestre=2025A
+cube --service https://hote:8443 schema
+```
+
+## Authentification
+
+Chaque appel porte `Authorization: Bearer <jeton>`. Le jeton vient de
+`CUBE_SERVICE_TOKEN` s'il est défini (applications, tests), sinon de
+`gcloud auth print-identity-token` (compte UNIL, après `gcloud auth login`). Le jeton
+n'est jamais affiché.
+
+Le service n'admet que les adresses UNIL (hors du campus : VPN UNIL) et les jetons Google
+des personnes du groupe `ducklake@unisis.ch` ; un jeton d'application est refusé.
+
+## Pour les agents LLM
+
+`cube` suit la spécification [AI-native CLI](https://github.com/aclemen1/ai-native-cli) :
+
+- un skill court est embarqué dans le binaire, à la même version que lui :
+
+  ```bash
+  cube skill show                    # SKILL.md (frontmatter compris)
+  cube skill install --for claude    # ~/.claude/skills/cube/SKILL.md
+  ```
+
+  `--for` admet `claude`, `cursor`, `cline`, `codex`, `gemini`, `windsurf`, `copilot`, `pi` ;
+- `cube schema` décrit les cubes en trois niveaux ; le niveau 1 donne les exemples à copier ;
+- `cube mcp serve` sert `schema`, `query` et `sql` comme outils MCP (voir
+  [Serveur MCP](#serveur-mcp)) ;
+- chaque action rend une enveloppe JSON sur stdout :
+
+  ```json
+  {"ok": true, "result": {...}}
+  {"ok": false, "error": {"code": 1, "kind": "user_error", "message": "..."}}
+  ```
+
+  Un code de sortie non nul accompagne toute erreur (2 pour une erreur d'arguments).
+  `--format table|csv|text` donne une autre sortie ; `--version`, `--help` et
+  `skill show` sortent du texte.
+
+Les textes de l'aide, des erreurs et des avertissements sont en anglais, comme les champs
+que `cube` ajoute (`examples`, `instructions`, `warnings`…) ; les champs du modèle gardent
+les noms du service.
+
 ## Utilisation
 
 ### Explorer les cubes
 
 ```bash
-cube schema                              # Catalogue compact de tous les cubes
-cube schema --search "réussite"          # Filtrer par nom ou description (regex)
-cube schema --search "réussite|cohorte"  # Plusieurs termes
-cube schema infrastructures_surface      # Dimensions d'un cube
-cube schema infrastructures_surface "Faculté"  # Valeurs d'une dimension
+cube schema                              # GET /catalog : catalogue (name, title, description, domaine)
+cube schema --search "réussite|cohorte"  # Filtrer par nom, titre ou description (regex, sans casse ni accents)
+cube schema etudiants                    # GET /cubes/etudiants : niveau 1
+cube schema etudiants semestre           # Toutes les valeurs d'une dimension (niveau 2)
 ```
+
+Le niveau 1 donne, dans cet ordre : l'identité du cube (nom, titre, description, domaine,
+table, grain, filtre de base), ses pièges, ses filtres obligatoires et conseillés (avec
+l'extrait de leurs valeurs), `instructions`, `examples`, les questions types, puis les
+mesures, les segments, les dimensions (avec `parent` et l'extrait de leurs valeurs) et les
+hiérarchies. Les champs vides sont omis.
+
+- **Extrait des valeurs** : `distinct_count`, puis `min` et `max` (nombre, date), ou
+  `values` (jusqu'à 20), ou `first_values` et `last_values` (10 chacune). Si le service ne
+  le donne pas encore, `cube` le construit depuis le niveau 2, pour les seuls filtres
+  obligatoires et conseillés.
+- **`examples`** : 1 à 3 commandes `cube query` prêtes à copier, tirées du modèle :
+  première mesure, segment cité dans les pièges (hors filtre de base `detail`, que le
+  service applique toujours), chaque filtre obligatoire avec sa valeur la plus récente,
+  puis une ventilation par racine de hiérarchie.
+- **`instructions`** : quand le cube a des filtres obligatoires, la règle de demander leur
+  valeur à l'utilisateur si la question ne la donne pas.
 
 ### Requêter
 
 ```bash
-cube query infrastructures_surface --group-by Faculté
-cube query infrastructures_surface --group-by Faculté --filter Faculté=FBM --filter Faculté=SSP
-cube query infrastructures_surface --group-by Faculté --exclude Type=Labo --arrange indicateur:desc --limit 5
-cube query infrastructures_surface --group-by Faculté --format json
+cube query etudiants --measure etudiants --filter semestre=2025A
+cube query etudiants --measure etudiants --filter semestre=2025A --group-by faculte
+cube query personnel --measure ept --filter annee=2024 --group-by faculte \
+    --arrange ept:desc --limit 5 --format table
 ```
 
-### SQL brut
+| Option | Rôle |
+|---|---|
+| `--measure` | mesures (plusieurs ; défaut : première mesure du cube, signalée dans `warnings`) |
+| `--group-by` | dimensions |
+| `--filter` / `--exclude` | `equals` / `notEquals`, groupés par dimension (même dimension : OU ; dimensions différentes : ET) |
+| `--segment` | segments nommés du cube |
+| `--arrange` | tri sur une mesure ou une dimension demandée (`membre:desc`) |
+| `--limit` | nombre de lignes au plus |
+| `--format` | `json` (défaut), `table`, `csv`, `text` |
+
+Le résultat porte `rows`, `row_count`, `truncated` s'il y a lieu, et `warnings`.
+
+- **Noms** : une mesure, une dimension ou un segment se donne par son `name`, ou par son
+  `title` sans tenir compte de la casse ni des accents (`--group-by Faculté`). `cube` lit
+  le niveau 1 du cube avant la requête pour cela. Un nom inconnu rend une erreur
+  `user_error` qui cite les noms proches (ceux du service s'il en donne, sinon ceux de
+  `cube`) et la commande corrigée.
+- **Filtre obligatoire** : un filtre obligatoire du niveau 1 sans `--filter` fait
+  refuser la requête avant l'appel au service ; l'erreur cite les valeurs récentes et la
+  commande à compléter.
+- **Valeur de filtre inconnue** : `warnings` relaie les avertissements du service
+  (`dimension`, `value`, `message`, `suggestions`). Si le service n'en donne pas et que le
+  résultat est vide ou nul, `cube` lit les valeurs des dimensions filtrées et signale de
+  la même façon chaque valeur absente, avec les valeurs proches.
+
+### SQL
 
 ```bash
-cube sql infrastructures_surface "SELECT Faculté, SUM(indicateur) FROM data GROUP BY Faculté"
+cube sql "SELECT count(*) AS n FROM etu.etu_inscriptions_head_edge_union"
 ```
 
-### Statut de la clé
+SQL en lecture seule sur les tables du lac (`FROM <domaine>.<table>`), réservé au groupe
+UNISIS. Le champ `table` du niveau 1 donne la table d'un cube.
+
+### Feedback
 
 ```bash
-cube key              # Afficher la version de la clé sur GCS
+cube feedback "La commande query est très pratique !"
+echo "Mon feedback détaillé" | cube feedback
 ```
 
-### Synchroniser les cubes
+Envoie un e-mail à l'équipe UNISIS ; demande `gcloud auth application-default login`.
+
+## Serveur MCP
+
+`cube mcp serve` sert les mêmes actions aux agents qui prennent leurs outils d'un serveur
+MCP (Model Context Protocol, JSON-RPC 2.0 sur stdin et stdout, une ligne par message).
+
+| Outil | Commande | Arguments |
+|---|---|---|
+| `schema` | `cube schema` | `cube`, `dimension`, `search` |
+| `query` | `cube query` | `cube` (requis), `measure`, `segment`, `filter`, `exclude`, `group-by`, `arrange`, `limit` |
+| `sql` | `cube sql` | `sql` (requis) |
+
+- Les outils, leurs descriptions et leurs schémas d'entrée viennent de la même description
+  que les commandes (`src/spec.rs`). Un argument porte le nom de l'option (`group-by` ;
+  `group_by` est admis) ; une option de liste prend un tableau.
+- Le résultat d'un appel est l'enveloppe JSON de la commande, en texte. Une erreur pose
+  `isError: true` et garde le message correcteur.
+- Le skill passe dans les `instructions` de `initialize`, précédé de la correspondance
+  entre commandes et outils.
+- `--dev`, `--tst` et `--service` valent pour toute la session ; le jeton est relu à
+  chaque appel.
+- `feedback`, `clean` et `skill` ne sont pas servis : ils agissent sur le monde ou sur le
+  poste.
+
+Configuration pour Claude Code, dans le `.mcp.json` d'un projet :
+
+```json
+{
+  "mcpServers": {
+    "cube": {"command": "cube", "args": ["mcp", "serve"]}
+  }
+}
+```
+
+ou, en ligne de commande : `claude mcp add cube -- cube mcp serve` (ajouter `--dev` après
+`serve` pour la ligne DEV).
+
+## Erreurs
+
+| `kind` | `code` | Cas |
+|---|---|---|
+| `user_error` | 1 ou 400 | arguments invalides, nom inconnu, filtre obligatoire absent (1) ; requête refusée par le service (400) |
+| `auth_error` | 401 | jeton absent ou refusé ; le message nomme la ligne, l'URL et la commande `gcloud` à lancer |
+| `forbidden` | 403 | hors du campus sans VPN UNIL, hors du groupe `ducklake@unisis.ch`, ou `cube sql` hors du groupe UNISIS |
+| `not_found` | 404 | cube ou route inconnus ; le message cite les cubes proches |
+| `unreachable` | 503 | service injoignable ou indisponible (hors du campus : VPN UNIL) |
+| `service_error` | 5xx ou 1 | erreur du service, réponse illisible, erreur locale |
+
+## Depuis cube 1.x
+
+cube 2 ne lit plus de cubes SQLite : `sync`, `key`, `snapshots`, `--select`,
+`--no-aggregate` et `--indicator` n'existent plus. cube 1.x gardait des copies en clair
+des cubes dans `~/.unisis-cube/cache/`, `cache-dev/` (et `cache-tst/`) : effacez-les.
 
 ```bash
-cube sync                                  # Télécharger le dernier snapshot depuis PROD
-cube --dev sync                            # Depuis l'environnement DEV
-cube sync --force                          # Forcer le re-téléchargement complet
-cube sync --snapshot 2026-03-23T151240     # Syncer un snapshot spécifique
+cube clean            # avec confirmation
+cube clean --yes      # sans confirmation
 ```
-
-### Lister les snapshots disponibles
-
-```bash
-cube snapshots                             # PROD
-cube --dev snapshots                       # DEV
-```
-
-La synchronisation récupère la clé du snapshot, déchiffre et décompresse les cubes, puis vérifie l'intégrité de chaque cube téléchargé.
-
-## Cache local
-
-| Environnement | Répertoire |
-|---------------|------------|
-| PROD | `~/.unisis-cube/cache/` |
-| DEV | `~/.unisis-cube/cache-dev/` |

@@ -122,13 +122,13 @@ fn show_update_message(latest: &str) {
     let display_latest = latest.strip_prefix('v').unwrap_or(latest);
     if is_homebrew_install() {
         eprintln!(
-            "cube: nouvelle version disponible ({current} → {display_latest}). \
-             Mettez à jour avec : brew upgrade cube"
+            "cube: new version available ({current} → {display_latest}). \
+             Upgrade with: brew upgrade cube"
         );
     } else {
         eprintln!(
-            "cube: nouvelle version disponible ({current} → {display_latest}). \
-             Voir https://github.com/unisis-unil/cube-cli/releases/latest"
+            "cube: new version available ({current} → {display_latest}). \
+             See https://github.com/unisis-unil/cube-cli/releases/latest"
         );
     }
 }

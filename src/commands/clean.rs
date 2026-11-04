@@ -1,58 +1,81 @@
 use anyhow::{Context, Result};
 use console::style;
 use std::io::Write;
+use std::path::{Path, PathBuf};
 
-/// Run the `cube clean` command — removes all cached cubes and metadata.
-pub fn run(dev: bool, yes: bool) -> Result<()> {
-    let cache = super::schema::default_cache_dir(dev)?;
+use crate::error::CubeError;
+use crate::output::Outcome;
+use serde_json::json;
 
-    if !cache.exists() {
+/// Caches of cube 1.x, which kept the SQLite cubes in plain text.
+const LEGACY_CACHES: [&str; 3] = ["cache", "cache-dev", "cache-tst"];
+
+/// Run the `cube clean` command — removes the SQLite caches left by cube 1.x.
+pub fn run(yes: bool) -> Result<Outcome> {
+    let home =
+        dirs::home_dir().ok_or_else(|| CubeError::user("HOME directory not found: set HOME."))?;
+    let root = home.join(".unisis-cube");
+    let caches: Vec<PathBuf> = LEGACY_CACHES
+        .iter()
+        .map(|d| root.join(d))
+        .filter(|p| p.exists())
+        .collect();
+
+    if caches.is_empty() {
+        eprintln!("No cube 1.x cache in {}, nothing to clean.", root.display());
+        return Ok(text_outcome(json!({"removed": []}), "Nothing to clean."));
+    }
+
+    for cache in &caches {
+        let (file_count, total_size) = cache_stats(cache);
         eprintln!(
-            "Le cache {} n'existe pas, rien à nettoyer.",
-            cache.display()
+            "Cache to delete: {} ({} file{}, {})",
+            cache.display(),
+            file_count,
+            if file_count > 1 { "s" } else { "" },
+            format_size(total_size)
         );
-        return Ok(());
     }
-
-    let (file_count, total_size) = cache_stats(&cache);
-
-    if file_count == 0 {
-        eprintln!("Le cache {} est déjà vide.", cache.display());
-        return Ok(());
-    }
-
-    eprintln!(
-        "Cache à supprimer : {} ({} fichier{}, {})",
-        cache.display(),
-        file_count,
-        if file_count > 1 { "s" } else { "" },
-        format_size(total_size)
-    );
 
     if !yes {
-        eprint!("Confirmer la suppression ? [y/N] ");
+        eprint!("Confirm deletion? [y/N] ");
         std::io::stderr().flush().ok();
         let mut input = String::new();
         std::io::stdin().read_line(&mut input)?;
         let answer = input.trim().to_lowercase();
         if answer != "y" && answer != "yes" && answer != "o" && answer != "oui" {
-            eprintln!("Annulé.");
-            return Ok(());
+            eprintln!("Cancelled.");
+            return Ok(text_outcome(
+                json!({"removed": [], "cancelled": true}),
+                "Cancelled.",
+            ));
         }
     }
 
-    std::fs::remove_dir_all(&cache)
-        .with_context(|| format!("Impossible de supprimer {}", cache.display()))?;
-
-    eprintln!(
-        "{} Cache supprimé : {}",
-        style("✓").green().bold(),
-        cache.display()
-    );
-    Ok(())
+    for cache in &caches {
+        std::fs::remove_dir_all(cache)
+            .with_context(|| format!("Cannot delete {}", cache.display()))?;
+        eprintln!(
+            "{} Deleted cache: {}",
+            style("✓").green().bold(),
+            cache.display()
+        );
+    }
+    let removed: Vec<String> = caches.iter().map(|c| c.display().to_string()).collect();
+    let text = format!("Deleted: {}", removed.join(", "));
+    Ok(text_outcome(json!({ "removed": removed }), &text))
 }
 
-fn cache_stats(cache: &std::path::Path) -> (usize, u64) {
+fn text_outcome(result: serde_json::Value, text: &str) -> Outcome {
+    Outcome {
+        result,
+        table: None,
+        text: Some(text.to_string()),
+        notes: Vec::new(),
+    }
+}
+
+fn cache_stats(cache: &Path) -> (usize, u64) {
     let mut count = 0usize;
     let mut total = 0u64;
     if let Ok(entries) = std::fs::read_dir(cache) {

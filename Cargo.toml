@@ -2,30 +2,22 @@
 name = "cube"
 version = "1.6.0"
 edition = "2021"
-description = "CLI pour interroger les cubes SQLite de la plateforme UNISIS S3 (Statistiques en Self-Service)"
+description = "CLI pour interroger les cubes du lac UNISIS S3 (Statistiques en Self-Service)"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
-rusqlite = { version = "0.31", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 comfy-table = "7"
 anyhow = "1"
 csv = "1"
 dirs = "5"
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "rustls-tls-native-roots"] }
 chrono = "0.4"
-indicatif = "0.17"
 console = "0.15"
-crc32c = "0.6"
-base64 = "0.22"
 urlencoding = "2"
 unicode-normalization = "0.1"
 regex = "1"
-flate2 = "1"
-aes = "0.8"
-cbc = { version = "0.1", features = ["alloc"] }
-hex = "0.4"
 
 [dev-dependencies]
 assert_cmd = "2"

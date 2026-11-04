@@ -11,7 +11,7 @@
 #   brew install cube
 
 class Cube < Formula
-  desc "CLI pour interroger les cubes SQLite UNISIS S3 (Statistiques en Self-Service)"
+  desc "CLI pour interroger les cubes du lac UNISIS S3 (Statistiques en Self-Service)"
   homepage "https://github.com/unisis-unil/cube-cli"
   version "0.1.0"
   license "MIT"

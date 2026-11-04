@@ -17,8 +17,8 @@ pub fn output_to(
         "table" => print_table(columns, rows, writer),
         "csv" => print_csv(columns, rows, writer),
         "json" => print_json(columns, rows, writer),
-        _ => Err(crate::error::CubeError::validation(format!(
-            "Format inconnu : '{format}'. Formats supportés : table, csv, json"
+        _ => Err(crate::error::CubeError::user(format!(
+            "Unknown format: '{format}'. Supported formats: table, csv, json"
         ))),
     }
 }
@@ -95,7 +95,7 @@ mod tests {
     #[test]
     fn test_value_to_string_number() {
         assert_eq!(value_to_string(&json!(42)), "42");
-        assert_eq!(value_to_string(&json!(3.14)), "3.14");
+        assert_eq!(value_to_string(&json!(2.5)), "2.5");
     }
 
     #[test]
@@ -148,7 +148,7 @@ mod tests {
         let mut buf = Vec::new();
         let result = output_to(&columns, &rows, "xml", &mut buf);
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("Format inconnu"));
+        assert!(result.unwrap_err().to_string().contains("Unknown format"));
     }
 
     #[test]

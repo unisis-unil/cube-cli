@@ -23,10 +23,6 @@ install:
 uninstall:
     cargo uninstall cube
 
-# Sync cubes from GCS
-sync:
-    cargo run --quiet -- sync
-
 # List available cubes
 schema:
     cargo run --quiet -- schema
@@ -60,6 +56,8 @@ bump level:
     echo "Version: ${CURRENT} → ${NEW}"
     # Update Cargo.toml
     sed -i'' -e "s/^version = \"${CURRENT}\"/version = \"${NEW}\"/" Cargo.toml
+    # Update the version of the embedded skill (lockstep with the binary)
+    sed -i'' -e "s/^  version: \"${CURRENT}\"/  version: \"${NEW}\"/" cube-skill/SKILL.md
     # Update Cargo.lock
     cargo generate-lockfile --quiet
     # Commit with jj

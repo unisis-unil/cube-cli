@@ -2,6 +2,12 @@ use anyhow::{bail, Context, Result};
 use reqwest::blocking::Client;
 use serde::Deserialize;
 use std::io::{IsTerminal, Read};
+use std::process::Command;
+
+use crate::error::{CubeError, Kind};
+use crate::line::Line;
+use crate::output::Outcome;
+use serde_json::json;
 
 const GCS_API: &str = "https://storage.googleapis.com/storage/v1";
 const MAILGUN_KEY_OBJECT: &str = "mailgun-key.json";
@@ -18,6 +24,37 @@ struct GoogleUserInfo {
     email: String,
 }
 
+/// GCP access token of the application default credentials (ADC).
+fn get_access_token() -> Result<String> {
+    let output = Command::new("gcloud")
+        .args(["auth", "application-default", "print-access-token"])
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .map_err(|_| {
+            CubeError::coded(
+                401,
+                Kind::AuthError,
+                "gcloud not found. Install the Google Cloud SDK and run \
+                 'gcloud auth application-default login'.",
+            )
+        })?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(CubeError::coded(
+            401,
+            Kind::AuthError,
+            format!(
+                "Cannot get an access token. Run \
+                 'gcloud auth application-default login'. {}",
+                stderr.trim()
+            ),
+        ));
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
 /// Fetch user email from Google userinfo endpoint.
 fn get_user_email(token: &str) -> Result<String> {
     let client = Client::new();
@@ -25,17 +62,17 @@ fn get_user_email(token: &str) -> Result<String> {
         .get("https://www.googleapis.com/oauth2/v3/userinfo")
         .bearer_auth(token)
         .send()
-        .context("Impossible de contacter l'API Google userinfo")?;
+        .context("Cannot reach the Google userinfo API")?;
 
     if !resp.status().is_success() {
         bail!(
-            "Impossible de récupérer les informations utilisateur (HTTP {}). \
-             Exécutez 'gcloud auth application-default login'.",
+            "Cannot get the user information (HTTP {}). \
+             Run 'gcloud auth application-default login'.",
             resp.status()
         );
     }
 
-    let info: GoogleUserInfo = resp.json().context("Réponse userinfo invalide")?;
+    let info: GoogleUserInfo = resp.json().context("Invalid userinfo response")?;
 
     Ok(info.email)
 }
@@ -50,15 +87,15 @@ fn fetch_mailgun_key(bucket: &str, token: &str) -> Result<String> {
 
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         bail!(
-            "Configuration Mailgun introuvable dans gs://{bucket}/{MAILGUN_KEY_OBJECT}. \
-             Contactez l'équipe UNISIS."
+            "Mailgun configuration not found in gs://{bucket}/{MAILGUN_KEY_OBJECT}. \
+             Contact the UNISIS team."
         );
     }
 
     let key: MailgunKey = resp
         .error_for_status()?
         .json()
-        .context("Format invalide pour mailgun-key.json")?;
+        .context("Invalid format for mailgun-key.json")?;
 
     Ok(key.api_key)
 }
@@ -76,12 +113,12 @@ fn send_mailgun(api_key: &str, from: &str, subject: &str, body: &str) -> Result<
             ("text", body),
         ])
         .send()
-        .context("Impossible de contacter l'API Mailgun")?;
+        .context("Cannot reach the Mailgun API")?;
 
     if !resp.status().is_success() {
         let status = resp.status();
         let text = resp.text().unwrap_or_default();
-        bail!("Erreur Mailgun (HTTP {status}) : {text}");
+        bail!("Mailgun error (HTTP {status}): {text}");
     }
 
     Ok(())
@@ -100,42 +137,48 @@ fn collect_message(message: Option<&str>) -> Result<String> {
         stdin.lock().read_to_string(&mut buf)?;
         let trimmed = buf.trim().to_string();
         if trimmed.is_empty() {
-            bail!("Message vide. Fournissez un message via l'argument ou stdin.");
+            return Err(CubeError::user(
+                "Empty message. Example: cube feedback \"The query command is very handy!\"",
+            ));
         }
         return Ok(trimmed);
     }
 
-    bail!(
-        "Aucun message fourni. Utilisez :\n  \
-         cube feedback \"Votre message\"\n  \
-         echo \"Votre message\" | cube feedback"
-    );
+    Err(CubeError::user(
+        "No message. Example: cube feedback \"Your message\", or \
+         echo \"Your message\" | cube feedback",
+    ))
 }
 
 /// Run the `cube feedback` command.
-pub fn run(message: Option<&str>, dev: bool) -> Result<()> {
+pub fn run(message: Option<&str>, line: Line) -> Result<Outcome> {
     let body = collect_message(message)?;
 
     // 1. Authenticate via GCP
-    eprintln!("Vérification de l'authentification GCP...");
-    let token = super::sync::get_access_token()?;
+    eprintln!("Checking GCP authentication...");
+    let token = get_access_token()?;
 
     // 2. Get user identity
     let email = get_user_email(&token)?;
-    eprintln!("Authentifié en tant que {email}");
+    eprintln!("Authenticated as {email}");
 
     // 3. Fetch Mailgun API key from GCS
-    let bucket = super::sync::bucket_for(dev);
+    let bucket = line.bucket();
     let api_key = fetch_mailgun_key(bucket, &token)?;
 
     // 4. Send feedback
     let version = env!("CARGO_PKG_VERSION");
-    let subject = format!("[cube-cli v{version}] Feedback de {email}");
-    let full_body = format!("De : {email}\nVersion : cube-cli v{version}\n\n{body}");
+    let subject = format!("[cube-cli v{version}] Feedback from {email}");
+    let full_body = format!("From: {email}\nVersion: cube-cli v{version}\n\n{body}");
 
-    eprintln!("Envoi du feedback...");
+    eprintln!("Sending feedback...");
     send_mailgun(&api_key, &email, &subject, &full_body)?;
 
-    eprintln!("Feedback envoyé à {RECIPIENT}. Merci !");
-    Ok(())
+    eprintln!("Feedback sent to {RECIPIENT}. Thank you!");
+    Ok(Outcome {
+        result: json!({"sent_to": RECIPIENT, "from": email}),
+        table: None,
+        text: Some(format!("Feedback sent to {RECIPIENT}. Thank you!")),
+        notes: Vec::new(),
+    })
 }
