@@ -29,9 +29,9 @@ Par MCP (`cube mcp serve`), ces actions sont les outils `schema`, `query` et `sq
 
 - Lire le niveau 1 du cube avant toute requête, et partir de l'exemple qui s'approche le
   plus de la question.
-- Suivre les pièges du cube dans la requête.
-- Si la question ne donne pas la valeur d'un filtre obligatoire, demander cette valeur à
-  l'utilisateur avant de lancer la requête.
+- Suivre les pièges du cube (`pitfalls`) dans la requête.
+- Si la question ne donne pas la valeur d'un filtre obligatoire (`filters.required`),
+  demander cette valeur à l'utilisateur avant de lancer la requête.
 - Rappeler dans la réponse les pièges qui s'appliquent (périmètre, mesure non additive,
   choix de la mesure).
 - Quand plusieurs cubes ou mesures conviennent, dire lequel est retenu et pourquoi, ou

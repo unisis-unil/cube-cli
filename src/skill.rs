@@ -137,7 +137,7 @@ mod tests {
     #[test]
     fn test_skill_version_matches_binary() {
         let line = format!("version: \"{}\"", env!("CARGO_PKG_VERSION"));
-        assert!(MARKDOWN.contains(&line), "SKILL.md doit porter {line}");
+        assert!(MARKDOWN.contains(&line), "SKILL.md must carry {line}");
     }
 
     #[test]

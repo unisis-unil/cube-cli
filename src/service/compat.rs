@@ -1,41 +1,41 @@
-//! Readers of the `semantic` service contract (ducklake 6c241cd3) that older services
-//! lack: the per-dimension extract of values (GET /cubes/{cube}), the `warnings` of a
-//! query (POST /query) and the `suggestions` of a 400 error. Each reader returns
-//! nothing when the field is absent, so the CLI falls back on its own logic.
+//! Readers of the `semantic` service contract: the names of its fields, the
+//! per-dimension extract of values (GET /cubes/{cube}), the `warnings` of a query
+//! (POST /query) and the `suggestions` of a 400 error. Each reader returns nothing
+//! when the field is absent, so the CLI falls back on its own logic.
 
 use serde_json::{json, Map, Value};
 
 use crate::error::CubeError;
 
-/// Names of the service's fields that are not English yet, in one place: cube reads
-/// them (and publishes the level-1 filter lists) only through these constants.
+/// Names of the service's fields, in one place: cube reads them (and publishes the
+/// level-1 filter lists) only through these constants.
 pub mod field {
     /// Catalogue: domain of a cube, group of the token's owner.
-    pub const DOMAIN: &str = "domaine";
-    pub const GROUP: &str = "groupe";
+    pub const DOMAIN: &str = "domain";
+    pub const GROUP: &str = "group";
     /// Level 1: pitfalls of a cube, sample questions.
-    pub const PITFALLS: &str = "pieges";
-    pub const SAMPLE_QUESTIONS: &str = "questions_types";
-    /// Level 1: filter role of a dimension (mandatory or recommended).
-    pub const FILTER: &str = "filtre";
-    pub const MANDATORY: &str = "obligatoire";
-    pub const RECOMMENDED: &str = "conseille";
-    /// Level 1 as cube publishes it: mandatory and recommended filters, with their values.
-    pub const MANDATORY_FILTERS: &str = "filtres_obligatoires";
-    pub const RECOMMENDED_FILTERS: &str = "filtres_conseilles";
+    pub const PITFALLS: &str = "pitfalls";
+    pub const SAMPLE_QUESTIONS: &str = "sample_questions";
+    /// Level 1: filter role of a dimension (required or recommended).
+    pub const FILTER: &str = "filter";
+    pub const REQUIRED: &str = "required";
+    pub const RECOMMENDED: &str = "recommended";
+    /// Level 1 as cube publishes it: `{required: [...], recommended: [...]}`, the
+    /// filters with their values.
+    pub const FILTERS: &str = "filters";
     /// Level 2: columns of a dimension's values (value, number of rows).
-    pub const VALUE: &str = "valeur";
-    pub const ROWS: &str = "lignes";
+    pub const VALUE: &str = "value";
+    pub const ROWS: &str = "rows";
 }
 
-/// Filter role of a dimension (`field::MANDATORY`, `field::RECOMMENDED`), if any.
+/// Filter role of a dimension (`field::REQUIRED`, `field::RECOMMENDED`), if any.
 pub fn filter_role(dim: &Value) -> Option<&str> {
     dim.get(field::FILTER).and_then(Value::as_str)
 }
 
-/// Whether a dimension is a mandatory filter.
-pub fn is_mandatory(dim: &Value) -> bool {
-    filter_role(dim) == Some(field::MANDATORY)
+/// Whether a dimension is a required filter.
+pub fn is_required(dim: &Value) -> bool {
+    filter_role(dim) == Some(field::REQUIRED)
 }
 
 /// Extract fields of a dimension, in output order. Number and time dimensions carry
@@ -233,7 +233,7 @@ mod tests {
     fn test_error_suggestions() {
         let mut e = CubeError::coded(400, Kind::UserError, "x");
         e.downcast_mut::<CubeError>().unwrap().detail = Some(json!({
-            "error": "dimension inconnue : niveau",
+            "error": "unknown dimension: niveau; similar names: niveau_rg (Niveau d'étude), niveau_rg_fin",
             "suggestions": [{"name": "niveau_rg", "title": "Niveau d'étude"}, {"name": "niveau_rg_fin"}]
         }));
         let s = error_suggestions(&e);
@@ -243,7 +243,7 @@ mod tests {
         );
         assert_eq!(
             error_text(&e).as_deref(),
-            Some("dimension inconnue : niveau")
+            Some("unknown dimension: niveau; similar names: niveau_rg (Niveau d'étude), niveau_rg_fin")
         );
         assert!(error_suggestions(&CubeError::user("y")).is_empty());
     }

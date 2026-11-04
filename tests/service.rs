@@ -68,7 +68,7 @@ fn test_service_query_sends_translated_body() {
             "--exclude",
             "faculte=HEC",
             "--segment",
-            "detail",
+            "reguliers",
             "--arrange",
             "effectif_rg:desc",
             "--limit",
@@ -100,7 +100,7 @@ fn test_service_query_sends_translated_body() {
                 {"member": "etudiants.annee", "operator": "equals", "values": [2024]},
                 {"member": "etudiants.faculte", "operator": "notEquals", "values": ["HEC"]}
             ],
-            "segments": ["etudiants.detail"],
+            "segments": ["etudiants.reguliers"],
             "order": [{"member": "etudiants.effectif_rg", "direction": "desc"}],
             "limit": 5
         })
@@ -128,7 +128,7 @@ fn test_service_query_titles_are_accepted_as_names() {
             "--filter",
             "semestre=2025A",
             "--segment",
-            "détail",
+            "Étudiants réguliers",
         ])
         .output()
         .unwrap();
@@ -136,7 +136,7 @@ fn test_service_query_titles_are_accepted_as_names() {
     let body = query_body(&svc);
     assert_eq!(body["measures"], json!(["etudiants.inscriptions"]));
     assert_eq!(body["dimensions"], json!(["etudiants.faculte"]));
-    assert_eq!(body["segments"], json!(["etudiants.detail"]));
+    assert_eq!(body["segments"], json!(["etudiants.reguliers"]));
 }
 
 #[test]
@@ -234,7 +234,7 @@ fn test_service_query_table_output() {
 }
 
 #[test]
-fn test_service_query_refuses_missing_mandatory_filter() {
+fn test_service_query_refuses_missing_required_filter() {
     let svc = nominal();
     let output = svc
         .cmd()
@@ -268,7 +268,7 @@ fn test_service_query_unknown_name_uses_cli_suggestions() {
         "/cubes/etudiants" => (200, cube_json()),
         _ => (
             400,
-            json!({"error": "dimension inconnue : niveau"}).to_string(),
+            json!({"error": "unknown dimension: niveau"}).to_string(),
         ),
     });
     let output = svc
@@ -380,7 +380,7 @@ fn test_service_query_relays_service_warning_without_level2() {
     let result = result_of(&output);
     assert_eq!(
         result["warnings"][0],
-        json!({"dimension": "semestre", "value": "2025-A", "message": "valeur inconnue : 2025-A",
+        json!({"dimension": "semestre", "value": "2025-A", "message": "value not in the cube: no row has semestre = 2025-A",
                "suggestions": ["2025A", "2025P"]})
     );
     assert!(svc
@@ -445,7 +445,7 @@ fn test_service_schema_catalog_with_search() {
     let cubes = result_of(&output);
     assert_eq!(
         cubes,
-        json!([{"name": "etudiants", "title": "Étudiants", "description": "Inscriptions", "domaine": "etu"}])
+        json!([{"name": "etudiants", "title": "Étudiants", "description": "Inscriptions", "domain": "etu"}])
     );
     assert!(String::from_utf8_lossy(&output.stderr).contains("snapshot 42"));
 }
@@ -460,20 +460,24 @@ fn test_service_schema_cube_level1() {
         "cube_description",
         "measure",
         "measure_description",
-        "derive_de",
+        "derived_from",
     ] {
         assert!(s.get(gone).is_none(), "{gone}");
     }
-    assert_eq!(s["measures"][0]["additivite"], "non_additive");
-    assert_eq!(s["pieges"].as_array().unwrap().len(), 1);
+    assert_eq!(s["measures"][0]["additivity"], "non_additive");
+    assert_eq!(s["measures"][0]["non_additive_dimension"], "semestre");
+    assert_eq!(s["measures"][0]["unit"], "personnes");
+    assert_eq!(s["pitfalls"].as_array().unwrap().len(), 1);
+    assert_eq!(s["sample_questions"].as_array().unwrap().len(), 1);
+    assert_eq!(s["dimensions"][0]["filter"], "required");
     assert_eq!(
-        s["filtres_obligatoires"],
+        s["filters"]["required"],
         json!([{"name": "semestre", "title": "Semestre", "distinct_count": 2,
                 "values": ["2025A", "2025P"]}])
     );
     assert_eq!(
         s["instructions"],
-        json!(["If the question does not give the value of a mandatory filter, ask the user for this value."])
+        json!(["If the question does not give the value of a required filter, ask the user for this value."])
     );
     assert_eq!(
         s["examples"],
@@ -483,7 +487,7 @@ fn test_service_schema_cube_level1() {
         ])
     );
     assert_eq!(s["dimensions"][2]["parent"], "faculte");
-    // Fallback: the mandatory filter's values come from level 2.
+    // Fallback: the required filter's values come from level 2.
     assert!(svc
         .requests()
         .iter()
@@ -497,7 +501,7 @@ fn test_service_schema_cube_level1_uses_service_extract() {
     let s = result_of(&output);
     assert_eq!(s["base_filter"], "Périmètre du cube");
     assert_eq!(
-        s["filtres_obligatoires"][0],
+        s["filters"]["required"][0],
         json!({"name": "semestre", "title": "Semestre", "distinct_count": 33,
                "first_values": ["2010A", "2011A"], "last_values": ["2026A", "2026P"]})
     );
@@ -558,7 +562,7 @@ fn test_service_schema_dimension_unknown_uses_service_suggestions() {
         "/cubes/etudiants" => (200, cube_json()),
         _ => (
             400,
-            json!({"error": "dimension inconnue : niv",
+            json!({"error": "unknown dimension: niv; similar names: niveau_rg (Niveau d'étude)",
                    "suggestions": [{"name": "niveau_rg", "title": "Niveau d'étude"}]})
             .to_string(),
         ),
@@ -656,19 +660,22 @@ fn test_service_401_names_gcloud_or_env() {
 
 #[test]
 fn test_service_403() {
-    let svc = failing(403, "SQL libre réservé au groupe qui lit tout");
+    let svc = failing(
+        403,
+        "free SQL is reserved for the group that reads everything",
+    );
     let output = svc.cmd().args(["sql", "SELECT 1"]).output().unwrap();
     let err = error_of(&output);
     assert_eq!(err["code"], 403);
     assert_eq!(err["kind"], "forbidden");
     let msg = err["message"].as_str().unwrap();
-    assert!(msg.contains("SQL libre réservé"));
+    assert!(msg.contains("free SQL is reserved"));
     assert!(msg.contains("turn on the UNIL VPN") && msg.contains("ducklake@unisis.ch"));
 }
 
 #[test]
 fn test_service_404_unknown_cube_without_catalog() {
-    let svc = failing(404, "cube inconnu : zzz");
+    let svc = failing(404, "unknown cube: zzz");
     let output = svc.cmd().args(["schema", "zzz"]).output().unwrap();
     let err = error_of(&output);
     assert_eq!(err["code"], 404);
@@ -676,7 +683,7 @@ fn test_service_404_unknown_cube_without_catalog() {
     assert!(err["message"]
         .as_str()
         .unwrap()
-        .contains("cube inconnu : zzz"));
+        .contains("unknown cube: zzz"));
 }
 
 #[test]

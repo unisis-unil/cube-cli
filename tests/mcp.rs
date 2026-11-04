@@ -159,7 +159,7 @@ fn test_mcp_tools_call_errors_keep_the_corrective_message() {
     assert!(is_error);
     assert_eq!(env["ok"], false);
     let msg = env["error"]["message"].as_str().unwrap();
-    assert!(msg.contains("Missing mandatory filter"), "{msg}");
+    assert!(msg.contains("Missing required filter"), "{msg}");
     assert!(
         msg.contains("Command to complete: cube query etudiants --measure effectif_rg --filter \"semestre=<value>\""),
         "{msg}"

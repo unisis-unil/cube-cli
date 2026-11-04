@@ -124,7 +124,7 @@ pub static ACTIONS: &[ActionSpec] = &[
 Three levels, from the widest to the most precise:
   cube schema                       catalogue (name, title, description, domain)
   cube schema --search \"réussite\"   filtered catalogue (regex, ignoring case and accents)
-  cube schema etudiants             level 1: pitfalls, mandatory filters and their values,
+  cube schema etudiants             level 1: pitfalls, required filters and their values,
                                     instructions, examples to copy, measures, segments,
                                     dimensions, hierarchies
   cube schema etudiants semestre    level 2: every value of a dimension",
@@ -163,7 +163,7 @@ Three levels, from the widest to the most precise:
 Names are those of level 1 ('cube schema <cube>'); its examples can be copied as is.
   --filter on the same dimension: OR; on different dimensions: AND.
   --exclude follows the same logic (none of the values).
-  Each mandatory filter of level 1 needs a --filter.
+  Each required filter of level 1 needs a --filter.
   A list option takes several values: --group-by faculte sexe.
 The result holds the rows and, when relevant, warnings (unknown filter value, truncated
 result, measure chosen by default).",

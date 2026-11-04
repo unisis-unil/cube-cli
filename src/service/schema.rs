@@ -17,12 +17,12 @@ const MAX_EXAMPLES: usize = 3;
 /// Segment of the base filter, which the service applies to every query: the examples
 /// leave it out.
 pub const BASE_SEGMENT: &str = "detail";
-/// Level-1 instruction when the cube has mandatory filters.
-pub const ASK_MANDATORY: &str =
-    "If the question does not give the value of a mandatory filter, ask the user for this value.";
+/// Level-1 instruction when the cube has required filters.
+pub const ASK_REQUIRED: &str =
+    "If the question does not give the value of a required filter, ask the user for this value.";
 
 /// Key order of level 1; the service's other keys follow.
-const LEVEL1_ORDER: [&str; 17] = [
+const LEVEL1_ORDER: [&str; 16] = [
     "name",
     "title",
     "description",
@@ -31,8 +31,7 @@ const LEVEL1_ORDER: [&str; 17] = [
     "grain",
     "base_filter",
     field::PITFALLS,
-    field::MANDATORY_FILTERS,
-    field::RECOMMENDED_FILTERS,
+    field::FILTERS,
     "instructions",
     "examples",
     field::SAMPLE_QUESTIONS,
@@ -169,7 +168,7 @@ pub(crate) fn values_of(resp: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-/// Values of the `filtres_obligatoires` and `filtres_conseilles` dimensions. A dimension
+/// Values of the required and recommended filter dimensions. A dimension
 /// whose read fails is left without values. Fallback, only for dimensions whose
 /// level 1 gives no extract of values.
 fn filter_values(svc: &Service, cube: &str, model: &Value) -> Map<String, Value> {
@@ -181,7 +180,7 @@ fn filter_values(svc: &Service, cube: &str, model: &Value) -> Map<String, Value>
         .flatten()
     {
         let role = compat::filter_role(d);
-        if !(role == Some(field::MANDATORY) || role == Some(field::RECOMMENDED)) {
+        if !(role == Some(field::REQUIRED) || role == Some(field::RECOMMENDED)) {
             continue;
         }
         let Some(name) = d.get("name").and_then(Value::as_str) else {
@@ -266,7 +265,7 @@ pub(crate) fn prune(v: Value) -> Option<Value> {
     }
 }
 
-/// Level 0: one entry per cube (`name`, `title`, `description`, `domaine`, `grain`).
+/// Level 0: one entry per cube (`name`, `title`, `description`, `domain`, `grain`).
 pub(crate) fn catalog_entries(catalog: &Value) -> Vec<Value> {
     catalog
         .get("cubes")
@@ -316,7 +315,7 @@ pub(crate) fn value_text(v: &Value) -> String {
     }
 }
 
-/// Entry of `filtres_obligatoires` / `filtres_conseilles`: name, title and the service's
+/// Entry of `filters.required` / `filters.recommended`: name, title and the service's
 /// extract of values; otherwise the same extract built from the values read at level 2.
 fn filter_entry(dim: &Value, values: Option<&Value>) -> Value {
     let mut e = Map::new();
@@ -337,9 +336,9 @@ fn filter_entry(dim: &Value, values: Option<&Value>) -> Value {
     Value::Object(e)
 }
 
-/// Segment quoted in the cube's `pieges` (first found), except the base-filter segment.
-fn segment_in_pieges(model: &Value) -> Option<String> {
-    let pieges: Vec<String> = model
+/// Segment quoted in the cube's `pitfalls` (first found), except the base-filter segment.
+fn segment_in_pitfalls(model: &Value) -> Option<String> {
+    let pitfalls: Vec<String> = model
         .get(field::PITFALLS)
         .and_then(Value::as_array)
         .into_iter()
@@ -352,7 +351,7 @@ fn segment_in_pieges(model: &Value) -> Option<String> {
         .filter(|s| s.name != BASE_SEGMENT)
         .find(|s| {
             let k = format!("_{}_", key(s.name));
-            pieges.iter().any(|p| p.contains(&k))
+            pitfalls.iter().any(|p| p.contains(&k))
         })
         .map(|s| s.name.to_string())
 }
@@ -390,8 +389,8 @@ fn hierarchy_roots(model: &Value, skip: &[String]) -> Vec<String> {
     roots
 }
 
-/// `cube query` commands to copy: first measure, segment quoted in `pieges` (except the
-/// base filter), each mandatory
+/// `cube query` commands to copy: first measure, segment quoted in `pitfalls` (except the
+/// base filter), each required
 /// filter with its most recent value, then a breakdown by hierarchy
 /// root.
 pub(crate) fn examples(model: &Value, values: &Map<String, Value>, prefix: &str) -> Vec<String> {
@@ -402,21 +401,21 @@ pub(crate) fn examples(model: &Value, values: &Map<String, Value>, prefix: &str)
     if let Some(m) = names::members(model, "measures").first() {
         base.push_str(&format!(" --measure {}", m.name));
     }
-    if let Some(s) = segment_in_pieges(model) {
+    if let Some(s) = segment_in_pitfalls(model) {
         base.push_str(&format!(" --segment {s}"));
     }
-    let mandatory: Vec<&Value> = model
+    let required: Vec<&Value> = model
         .get("dimensions")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|d| compat::is_mandatory(d))
+        .filter(|d| compat::is_required(d))
         .collect();
-    let mandatory_names: Vec<String> = mandatory
+    let required_names: Vec<String> = required
         .iter()
         .filter_map(|d| d.get("name").and_then(Value::as_str).map(str::to_string))
         .collect();
-    for (dim, d) in mandatory.iter().zip(&mandatory_names) {
+    for (dim, d) in required.iter().zip(&required_names) {
         let value = compat::extract_of(dim)
             .and_then(|e| compat::last_value(&e))
             .or_else(|| {
@@ -434,7 +433,7 @@ pub(crate) fn examples(model: &Value, values: &Map<String, Value>, prefix: &str)
         ));
     }
     let mut out = vec![base.clone()];
-    for root in hierarchy_roots(model, &mandatory_names) {
+    for root in hierarchy_roots(model, &required_names) {
         if out.len() >= MAX_EXAMPLES {
             break;
         }
@@ -444,7 +443,7 @@ pub(crate) fn examples(model: &Value, values: &Map<String, Value>, prefix: &str)
 }
 
 /// Level 1: the service's model, ordered and without empty fields, with the `parent` of
-/// each dimension, `filtres_obligatoires` and `filtres_conseilles` (with their values),
+/// each dimension, `filters` (required and recommended, with their values),
 /// `instructions` and `examples`.
 pub(crate) fn cube_schema(model: &Value, values: &Map<String, Value>, prefix: &str) -> Value {
     let raw: Map<String, Value> = model.as_object().cloned().unwrap_or_default();
@@ -489,15 +488,17 @@ pub(crate) fn cube_schema(model: &Value, values: &Map<String, Value>, prefix: &s
                 .collect(),
         )
     };
-    let obligatoires = filters(field::MANDATORY);
-    let conseilles = filters(field::RECOMMENDED);
+    let required = filters(field::REQUIRED);
+    let recommended = filters(field::RECOMMENDED);
 
     let mut computed = Map::new();
-    let has_mandatory = obligatoires.as_array().is_some_and(|a| !a.is_empty());
-    computed.insert(field::MANDATORY_FILTERS.into(), obligatoires);
-    computed.insert(field::RECOMMENDED_FILTERS.into(), conseilles);
-    if has_mandatory {
-        computed.insert("instructions".into(), json!([ASK_MANDATORY]));
+    let has_required = required.as_array().is_some_and(|a| !a.is_empty());
+    computed.insert(
+        field::FILTERS.into(),
+        json!({ field::REQUIRED: required, field::RECOMMENDED: recommended }),
+    );
+    if has_required {
+        computed.insert("instructions".into(), json!([ASK_REQUIRED]));
     }
     computed.insert("examples".into(), json!(examples(model, values, prefix)));
     computed.insert("dimensions".into(), Value::Array(dims));
@@ -560,28 +561,28 @@ mod tests {
         json!({
             "name": "etudiants", "title": "Étudiants",
             "description": "Inscriptions des étudiants, par semestre.",
-            "domaine": "etu", "table": "etu.inscriptions", "grain": "une inscription par semestre",
-            "derive_de": "",
-            "pieges": [
-                "Toujours appliquer le segment detail, qui reprend le filtre de base du cube.",
+            "domain": "etu", "table": "etu.inscriptions", "grain": "une inscription par semestre",
+            "derived_from": "",
+            "pitfalls": [
                 "Pour les seuls étudiants réguliers, appliquer le segment reguliers."
             ],
-            "questions_types": [],
+            "sample_questions": [],
             "measures": [
                 {"name": "effectif_rg", "title": "Étudiants (règle RG)", "type": "count_distinct",
-                 "unite": "personnes", "additivite": "non_additive", "description": ""},
+                 "unit": "personnes", "additivity": "non_additive",
+                 "non_additive_dimension": "semestre", "description": ""},
                 {"name": "inscriptions", "type": "count"}
             ],
             "dimensions": [
-                {"name": "semestre", "title": "Semestre", "type": "string", "filtre": "obligatoire"},
-                {"name": "type_semestre", "type": "string", "filtre": "conseille"},
+                {"name": "semestre", "title": "Semestre", "type": "string", "filter": "required"},
+                {"name": "type_semestre", "type": "string", "filter": "recommended"},
                 {"name": "faculte", "title": "Faculté", "type": "string"},
                 {"name": "division", "type": "string"},
                 {"name": "niveau", "title": "Niveau", "type": "string"},
                 {"name": "cursus", "type": "string"},
                 {"name": "plan", "type": "string"}
             ],
-            "segments": [{"name": "tout"}, {"name": "detail"}, {"name": "reguliers"}],
+            "segments": [{"name": "tout"}, {"name": "reguliers"}],
             "hierarchies": [
                 {"name": "etudes", "levels": ["niveau", "cursus", "plan"]},
                 {"name": "structure", "levels": ["faculte", "division"]}
@@ -606,13 +607,13 @@ mod tests {
     #[test]
     fn test_catalog_entries_drop_empty_fields() {
         let cat = json!({"snapshot": "1", "cubes": [
-            {"name": "etudiants", "title": "Étudiants", "description": "Inscriptions", "domaine": "etu", "grain": null},
+            {"name": "etudiants", "title": "Étudiants", "description": "Inscriptions", "domain": "etu", "grain": null},
             {"name": "grades", "title": ""}
         ]});
         let e = catalog_entries(&cat);
         assert_eq!(
             e[0],
-            json!({"name": "etudiants", "title": "Étudiants", "description": "Inscriptions", "domaine": "etu"})
+            json!({"name": "etudiants", "title": "Étudiants", "description": "Inscriptions", "domain": "etu"})
         );
         assert_eq!(e[1], json!({"name": "grades"}));
     }
@@ -639,12 +640,11 @@ mod tests {
                 "name",
                 "title",
                 "description",
-                "domaine",
+                "domain",
                 "table",
                 "grain",
-                "pieges",
-                "filtres_obligatoires",
-                "filtres_conseilles",
+                "pitfalls",
+                "filters",
                 "instructions",
                 "examples",
                 "measures",
@@ -659,13 +659,13 @@ mod tests {
             "measure",
             "measure_description",
             "aggregation",
-            "derive_de",
-            "questions_types",
+            "derived_from",
+            "sample_questions",
         ] {
             assert!(s.get(gone).is_none(), "{gone}");
         }
         assert!(s["measures"][0].get("description").is_none());
-        assert_eq!(s["instructions"], json!([ASK_MANDATORY]));
+        assert_eq!(s["instructions"], json!([ASK_REQUIRED]));
         let dims = s["dimensions"].as_array().unwrap();
         assert_eq!(dims[3]["parent"], "faculte");
     }
@@ -673,7 +673,7 @@ mod tests {
     #[test]
     fn test_cube_schema_filter_values() {
         let s = cube_schema(&cube_fixture(), &values(), "cube");
-        let ob = &s["filtres_obligatoires"][0];
+        let ob = &s["filters"]["required"][0];
         assert_eq!(ob["name"], "semestre");
         assert_eq!(ob["title"], "Semestre");
         // Fallback extract, in the service's shape.
@@ -681,7 +681,7 @@ mod tests {
         assert_eq!(ob["first_values"][0], "2000A");
         assert_eq!(ob["last_values"][9], "2039A");
         assert!(ob.get("values").is_none());
-        let co = &s["filtres_conseilles"][0];
+        let co = &s["filters"]["recommended"][0];
         assert_eq!(co["values"], json!(["Automne", "Printemps"]));
         assert_eq!(co["distinct_count"], 2);
     }
@@ -703,7 +703,7 @@ mod tests {
     fn test_examples_quote_values_and_skip_absent_parts() {
         let model = json!({
             "name": "epreuves", "measures": [{"name": "moyenne"}],
-            "dimensions": [{"name": "faculte", "filtre": "obligatoire"}]
+            "dimensions": [{"name": "faculte", "filter": "required"}]
         });
         let mut v = Map::new();
         v.insert(
@@ -725,7 +725,7 @@ mod tests {
     fn test_examples_never_carry_base_segment() {
         let model = json!({
             "name": "turnover", "measures": [{"name": "departs"}],
-            "pieges": ["Toujours appliquer le segment detail."],
+            "pitfalls": ["Toujours appliquer le segment detail."],
             "segments": [{"name": "detail"}]
         });
         assert_eq!(
@@ -739,10 +739,10 @@ mod tests {
         let model = json!({
             "name": "personnel", "measures": [{"name": "ept"}],
             "dimensions": [{"name": "annee", "title": "Année civile", "type": "number",
-                            "filtre": "obligatoire", "distinct_count": 23, "min": 2003, "max": 2025}]
+                            "filter": "required", "distinct_count": 23, "min": 2003, "max": 2025}]
         });
         let s = cube_schema(&model, &Map::new(), "cube");
-        let ob = &s["filtres_obligatoires"][0];
+        let ob = &s["filters"]["required"][0];
         assert_eq!(ob["distinct_count"], 23);
         assert_eq!(
             (ob["min"].clone(), ob["max"].clone()),
@@ -756,27 +756,27 @@ mod tests {
     }
 
     #[test]
-    fn test_cube_schema_without_mandatory_has_no_instructions() {
+    fn test_cube_schema_without_required_has_no_instructions() {
         let model =
             json!({"name": "x", "measures": [{"name": "n"}], "dimensions": [{"name": "a"}]});
         let s = cube_schema(&model, &Map::new(), "cube");
         assert!(s.get("instructions").is_none());
-        assert!(s.get("filtres_obligatoires").is_none());
+        assert!(s.get("filters").is_none());
         assert_eq!(s["examples"], json!(["cube query x --measure n"]));
     }
 
     #[test]
     fn test_dimension_values_shape() {
         let resp = json!({
-            "columns": [{"name": "valeur"}, {"name": "lignes"}],
-            "data": [{"valeur": "2025A", "lignes": 10}, {"valeur": "2025P", "lignes": 7}],
+            "columns": [{"name": "value", "type": "VARCHAR"}, {"name": "rows", "type": "BIGINT"}],
+            "data": [{"value": "2025A", "rows": 10}, {"value": "2025P", "rows": 7}],
             "rows": 2, "truncated": true
         });
         let v = dimension_values("semestre", &resp);
         assert_eq!(v["dimension"], "semestre");
         assert_eq!(v["distinct_count"], 2);
         assert_eq!(v["values"], json!(["2025A", "2025P"]));
-        assert_eq!(v["counts"][1]["lignes"], 7);
+        assert_eq!(v["counts"][1]["rows"], 7);
         assert_eq!(v["truncated"], true);
     }
 }

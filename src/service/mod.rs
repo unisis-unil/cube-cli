@@ -469,12 +469,12 @@ mod tests {
         );
         let (code, reason, msg) = code_of(&http_error(
             400,
-            "mesure inconnue : zzz",
+            "unknown measure: zzz",
             TokenSource::Env,
             "l",
         ));
         assert_eq!((code, reason.as_str()), (400, "user_error"));
-        assert!(msg.contains("mesure inconnue : zzz"));
+        assert!(msg.contains("unknown measure: zzz"));
         assert_eq!(code_of(&http_error(502, "", TokenSource::Env, "l")).0, 502);
     }
 

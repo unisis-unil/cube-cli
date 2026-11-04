@@ -99,29 +99,32 @@ pub fn read_request(stream: &mut std::net::TcpStream) -> Option<Recorded> {
     })
 }
 
-/// Raw level 1 of cube `etudiants`: `semestre` mandatory, no extract of values.
+/// Raw level 1 of cube `etudiants`, in the shape of the service's GET /cubes/{cube}:
+/// `semestre` required, no extract of values (the service leaves out the extract of a
+/// dimension whose computation fails).
 pub fn cube_value() -> Value {
     json!({
         "name": "etudiants", "title": "Étudiants",
         "description": "Inscriptions des étudiants, par semestre.",
-        "domaine": "etu", "table": "etu.inscriptions",
+        "domain": "etu", "table": "etu.inscriptions", "source": "SISE",
+        "derived_from": "",
         "grain": "une inscription par personne et par semestre",
-        "derive_de": "",
-        "pieges": ["Toujours appliquer le segment detail, qui reprend le filtre de base du cube."],
-        "questions_types": ["Combien d'étudiants en FDL au semestre 2025A ?"],
+        "pitfalls": ["effectif_rg compte des personnes : ne pas le sommer sur plusieurs semestres."],
+        "sample_questions": ["Combien d'étudiants en FDL au semestre 2025A ?"],
+        "file": "etu/etudiants.yml",
         "measures": [
             {"name": "effectif_rg", "title": "Étudiants (règle RG)", "type": "count_distinct",
-             "unite": "personnes", "additivite": "non_additive"},
-            {"name": "inscriptions", "title": "Inscriptions", "type": "count", "unite": "inscriptions"}
+             "unit": "personnes", "additivity": "non_additive", "non_additive_dimension": "semestre"},
+            {"name": "inscriptions", "title": "Inscriptions", "type": "count", "unit": "inscriptions"}
         ],
         "dimensions": [
-            {"name": "semestre", "title": "Semestre", "type": "string", "filtre": "obligatoire"},
+            {"name": "semestre", "title": "Semestre", "type": "string", "filter": "required"},
             {"name": "faculte", "title": "Faculté", "type": "string"},
             {"name": "division", "title": "Division", "type": "string"},
             {"name": "niveau_rg", "title": "Niveau d'étude", "type": "string"},
             {"name": "annee", "type": "number"}
         ],
-        "segments": [{"name": "detail", "title": "Détail"}],
+        "segments": [{"name": "reguliers", "title": "Étudiants réguliers"}],
         "hierarchies": [{"name": "structure", "levels": ["faculte", "division"]}]
     })
 }
@@ -139,18 +142,24 @@ pub fn query_json() -> String {
     .to_string()
 }
 
+/// Level 2 (GET /cubes/{cube}/dimensions/{dim}): columns `value` and `rows`.
 pub fn semestre_values() -> String {
-    json!({"columns": [{"name": "valeur"}, {"name": "lignes"}],
-           "data": [{"valeur": "2025A", "lignes": 10}, {"valeur": "2025P", "lignes": 8}],
+    json!({"columns": [{"name": "value", "type": "VARCHAR"}, {"name": "rows", "type": "BIGINT"}],
+           "data": [{"value": "2025A", "rows": 10}, {"value": "2025P", "rows": 8}],
            "rows": 2, "truncated": false})
     .to_string()
 }
 
+/// GET /catalog: `group` of the token's owner, `domains`, `cubes`, `tables`.
 pub fn catalog_json() -> String {
-    json!({"snapshot": "42", "groupe": "unisis", "domaines": [], "tables": [], "cubes": [
-        {"name": "etudiants", "title": "Étudiants", "description": "Inscriptions", "domaine": "etu", "grain": null},
-        {"name": "personnel", "title": "Personnel", "description": "Collaborateurs", "domaine": "pers"}
-    ]})
+    json!({"snapshot": "42", "group": "unisis",
+        "domains": [{"domain": "etu", "title": "Étudiants"}, {"domain": "pers", "title": "Personnel"}],
+        "cubes": [
+            {"name": "etudiants", "title": "Étudiants", "description": "Inscriptions", "domain": "etu"},
+            {"name": "personnel", "title": "Personnel", "description": "Collaborateurs", "domain": "pers"}
+        ],
+        "tables": [{"table": "etu.inscriptions", "description": "Inscriptions", "cubes": ["etudiants"]}]
+    })
     .to_string()
 }
 
@@ -163,11 +172,20 @@ pub fn nominal() -> FakeService {
             (200, semestre_values())
         }
         ("GET", p) if p.starts_with("/cubes/etudiants/dimensions/") => {
-            (400, json!({"error": "dimension inconnue : x"}).to_string())
+            let dim = p["/cubes/etudiants/dimensions/".len()..]
+                .split('?')
+                .next()
+                .unwrap_or_default();
+            (
+                400,
+                json!({"error": format!("unknown dimension: {dim}"), "suggestions": []})
+                    .to_string(),
+            )
         }
-        ("GET", p) if p.starts_with("/cubes/") => {
-            (404, json!({"error": "cube inconnu"}).to_string())
-        }
+        ("GET", p) if p.starts_with("/cubes/") => (
+            404,
+            json!({"error": format!("unknown cube: {}", &p["/cubes/".len()..])}).to_string(),
+        ),
         ("POST", "/query") => (200, query_json()),
         ("POST", "/sql") => (
             200,
@@ -176,12 +194,12 @@ pub fn nominal() -> FakeService {
         ),
         _ => (
             404,
-            json!({"error": format!("route inconnue : {}", r.path)}).to_string(),
+            json!({"error": format!("unknown route: {}", r.path)}).to_string(),
         ),
     })
 }
 
-/// Service under the ducklake 6c241cd3 contract: `base_filter`, extract of values on
+/// Service whose level 1 carries the extracts: `base_filter`, extract of values on
 /// each dimension, `warnings` for an unknown text value, 400 with `suggestions` for an
 /// unknown name. Level 2 answers 500: the CLI must not need it.
 pub fn contract() -> FakeService {
@@ -205,7 +223,7 @@ pub fn contract() -> FakeService {
             if body["dimensions"] == json!(["etudiants.niveau"]) {
                 return (
                     400,
-                    json!({"error": "dimension inconnue : niveau",
+                    json!({"error": "unknown dimension: niveau; similar names: niveau_faculte (Niveau (faculté)), niveau_rg (Niveau d'étude)",
                            "suggestions": [{"name": "niveau_faculte", "title": "Niveau (faculté)"},
                                            {"name": "niveau_rg", "title": "Niveau d'étude"}]})
                     .to_string(),
@@ -217,7 +235,7 @@ pub fn contract() -> FakeService {
                     json!({"columns": [{"name": "effectif_rg"}], "data": [{"effectif_rg": 0}],
                            "rows": 1, "truncated": false,
                            "warnings": [{"dimension": "semestre", "value": "2025-A",
-                                         "message": "valeur inconnue : 2025-A",
+                                         "message": "value not in the cube: no row has semestre = 2025-A",
                                          "suggestions": ["2025A", "2025P"]}]})
                     .to_string(),
                 );
@@ -230,7 +248,7 @@ pub fn contract() -> FakeService {
                 .chain(body["dimensions"].as_array().into_iter().flatten())
                 .all(|m| m.as_str().unwrap().starts_with("etudiants."));
             if !all_prefixed {
-                return (400, json!({"error": "cube manquant"}).to_string());
+                return (400, json!({"error": "missing cube"}).to_string());
             }
             (
                 200,
@@ -242,6 +260,6 @@ pub fn contract() -> FakeService {
                 .to_string(),
             )
         }
-        _ => (500, json!({"error": "inattendu"}).to_string()),
+        _ => (500, json!({"error": "unexpected"}).to_string()),
     })
 }

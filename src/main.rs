@@ -27,7 +27,7 @@ read from the UNISIS DuckLake lake through the 'semantic' HTTP service.
 
 MESSAGE FOR LLM / AI AGENTS
     Start with 'cube schema': the catalogue, then the level 1 of a cube, which gives its
-    pitfalls, its mandatory filters and examples to copy. 'cube skill show'
+    pitfalls, its required filters and examples to copy. 'cube skill show'
     prints the skill: when to use cube, and its rules. --help is a syntax reminder.
     'cube mcp serve' serves schema, query and sql as MCP tools.
 

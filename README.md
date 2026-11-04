@@ -120,22 +120,25 @@ les noms du service.
 ### Explorer les cubes
 
 ```bash
-cube schema                              # GET /catalog : catalogue (name, title, description, domaine)
+cube schema                              # GET /catalog : catalogue (name, title, description, domain)
 cube schema --search "réussite|cohorte"  # Filtrer par nom, titre ou description (regex, sans casse ni accents)
 cube schema etudiants                    # GET /cubes/etudiants : niveau 1
 cube schema etudiants semestre           # Toutes les valeurs d'une dimension (niveau 2)
 ```
 
-Le niveau 1 donne, dans cet ordre : l'identité du cube (nom, titre, description, domaine,
-table, grain, filtre de base), ses pièges, ses filtres obligatoires et conseillés (avec
-l'extrait de leurs valeurs), `instructions`, `examples`, les questions types, puis les
-mesures, les segments, les dimensions (avec `parent` et l'extrait de leurs valeurs) et les
-hiérarchies. Les champs vides sont omis.
+Le niveau 1 donne, dans cet ordre : l'identité du cube (`name`, `title`, `description`,
+`domain`, `table`, `grain`, `base_filter`), ses pièges (`pitfalls`), ses filtres
+obligatoires et conseillés avec l'extrait de leurs valeurs (`filters`, listes `required` et
+`recommended`), `instructions`, `examples`, les questions types (`sample_questions`), puis
+`measures` (avec `unit`, `additivity`, `non_additive_dimension`), `segments`, `dimensions`
+(avec `filter`, `pitfalls`, `parent` et l'extrait de leurs valeurs) et `hierarchies`. Les
+autres champs du service suivent (`source`, `derived_from`, `file`). Les champs vides sont
+omis.
 
 - **Extrait des valeurs** : `distinct_count`, puis `min` et `max` (nombre, date), ou
   `values` (jusqu'à 20), ou `first_values` et `last_values` (10 chacune). Si le service ne
-  le donne pas encore, `cube` le construit depuis le niveau 2, pour les seuls filtres
-  obligatoires et conseillés.
+  le donne pas, `cube` le construit depuis le niveau 2 (colonnes `value` et `rows`), pour
+  les seuls filtres obligatoires et conseillés.
 - **`examples`** : 1 à 3 commandes `cube query` prêtes à copier, tirées du modèle :
   première mesure, segment cité dans les pièges (hors filtre de base `detail`, que le
   service applique toujours), chaque filtre obligatoire avec sa valeur la plus récente,
@@ -169,8 +172,8 @@ Le résultat porte `rows`, `row_count`, `truncated` s'il y a lieu, et `warnings`
   le niveau 1 du cube avant la requête pour cela. Un nom inconnu rend une erreur
   `user_error` qui cite les noms proches (ceux du service s'il en donne, sinon ceux de
   `cube`) et la commande corrigée.
-- **Filtre obligatoire** : un filtre obligatoire du niveau 1 sans `--filter` fait
-  refuser la requête avant l'appel au service ; l'erreur cite les valeurs récentes et la
+- **Filtre obligatoire** : un filtre obligatoire du niveau 1 (`filters.required`) sans
+  `--filter` fait refuser la requête avant l'appel au service ; l'erreur cite les valeurs récentes et la
   commande à compléter.
 - **Valeur de filtre inconnue** : `warnings` relaie les avertissements du service
   (`dimension`, `value`, `message`, `suggestions`). Si le service n'en donne pas et que le

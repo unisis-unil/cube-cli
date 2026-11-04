@@ -14,7 +14,7 @@ use crate::output::Outcome;
 /// Name of cube 1.x's indicator column, accepted in `--arrange` for the
 /// first measure.
 const LEGACY_INDICATOR: &str = "indicateur";
-/// Values quoted in the "missing mandatory filter" error.
+/// Values quoted in the "missing required filter" error.
 const RECENT_VALUES: usize = 5;
 
 /// Options of `cube query`.
@@ -109,7 +109,7 @@ impl Canon {
     }
 }
 
-/// Query body, canonical query, notes, missing mandatory filters, and names
+/// Query body, canonical query, notes, missing required filters, and names
 /// unknown to level 1 (sent as is to the service, which decides).
 pub(crate) struct Translated {
     pub body: Value,
@@ -147,7 +147,9 @@ impl Translated {
         let Some((best, _)) = suggested.first() else {
             return self.names_error(prefix);
         };
+        // The rejected name, without the similar names the service appends.
         let text = compat::error_text(err).unwrap_or_default();
+        let text = text.split("; similar names:").next().unwrap_or_default();
         let labels = compat::suggestion_labels(&suggested);
         let mut problems: Vec<Problem> = self.problems.iter().map(Problem::clone).collect();
         // The name the service rejects: a CLI problem it quotes, or any requested name
@@ -188,7 +190,7 @@ pub fn run(svc: &Service, opts: &QueryOptions) -> Result<Outcome> {
     let (cube, model) = schema::get_cube(svc, opts.cube, |c| Canon::raw(c, opts).command(prefix))?;
     let t = translate(&model, &cube, opts, prefix)?;
     if t.problems.is_empty() && !t.missing.is_empty() {
-        return Err(missing_mandatory_error(svc, &t));
+        return Err(missing_required_error(svc, &t));
     }
     let resp = match svc.post(&["query"], &t.body) {
         Ok(r) => strip_cube_prefix(r, &cube),
@@ -237,12 +239,12 @@ fn strip_cube_prefix(mut resp: Value, cube: &str) -> Value {
     resp
 }
 
-/// "Missing mandatory filter" error: the instruction, recent values and the command
+/// "Missing required filter" error: the instruction, recent values and the command
 /// to complete.
-fn missing_mandatory_error(svc: &Service, t: &Translated) -> anyhow::Error {
+fn missing_required_error(svc: &Service, t: &Translated) -> anyhow::Error {
     let c = &t.canon;
     let mut msg = format!(
-        "Missing mandatory filter on cube {}: {}. If the question does not give this value, \
+        "Missing required filter on cube {}: {}. If the question does not give this value, \
          ask the user for it.",
         c.cube,
         t.missing.join(", ")
@@ -629,13 +631,13 @@ pub(crate) fn translate(
         order,
         limit: opts.limit,
     };
-    // Mandatory filters: each flagged dimension needs a --filter.
+    // Required filters: each flagged dimension needs a --filter.
     let missing: Vec<String> = model
         .get("dimensions")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|d| compat::is_mandatory(d))
+        .filter(|d| compat::is_required(d))
         .filter_map(|d| d.get("name").and_then(Value::as_str))
         .filter(|name| !canon.filters.iter().any(|(c, _)| c == name))
         .map(str::to_string)
@@ -715,14 +717,14 @@ mod tests {
                 {"name": "inscriptions", "title": "Inscriptions", "type": "count"}
             ],
             "dimensions": [
-                {"name": "semestre", "title": "Semestre", "type": "string", "filtre": "obligatoire"},
+                {"name": "semestre", "title": "Semestre", "type": "string", "filter": "required"},
                 {"name": "faculte", "title": "Faculté", "type": "string"},
                 {"name": "niveau_rg", "title": "Niveau d'étude", "type": "string"},
                 {"name": "niveau_rg_fin", "title": "Niveau d'étude (fin)", "type": "string"},
                 {"name": "annee", "title": "Année", "type": "number"},
                 {"name": "actif", "type": "boolean"}
             ],
-            "segments": [{"name": "detail", "title": "Périmètre du cube"}]
+            "segments": [{"name": "reguliers", "title": "Étudiants réguliers"}]
         })
     }
 
@@ -774,7 +776,7 @@ mod tests {
 
     fn user_message(a: &Args) -> String {
         let t = run_translate(a).unwrap();
-        let e = t.names_error("cube").expect("noms inconnus");
+        let e = t.names_error("cube").expect("unknown names");
         let ce = e.downcast_ref::<CubeError>().unwrap();
         assert_eq!((ce.code, ce.kind.as_str()), (1, "user_error"));
         ce.message.clone()
@@ -787,7 +789,7 @@ mod tests {
             group_by: s(&["faculte"]),
             filter: s(&["semestre=2025A", "faculte=FBM", "faculte=SSP"]),
             exclude: s(&["faculte=HEC"]),
-            segments: s(&["detail"]),
+            segments: s(&["reguliers"]),
             arrange: s(&["effectif_rg:desc", "faculte"]),
             limit: Some(5),
         };
@@ -803,7 +805,7 @@ mod tests {
                     {"member": "etudiants.faculte", "operator": "equals", "values": ["FBM", "SSP"]},
                     {"member": "etudiants.faculte", "operator": "notEquals", "values": ["HEC"]}
                 ],
-                "segments": ["etudiants.detail"],
+                "segments": ["etudiants.reguliers"],
                 "order": [
                     {"member": "etudiants.effectif_rg", "direction": "desc"},
                     {"member": "etudiants.faculte", "direction": "asc"}
@@ -814,7 +816,7 @@ mod tests {
         assert!(t.notes.is_empty() && t.missing.is_empty());
         assert_eq!(
             t.canon.command("cube"),
-            "cube query etudiants --measure effectif_rg inscriptions --segment detail \
+            "cube query etudiants --measure effectif_rg inscriptions --segment reguliers \
              --filter semestre=2025A --filter faculte=FBM --filter faculte=SSP \
              --exclude faculte=HEC --group-by faculte --arrange effectif_rg:desc faculte:asc \
              --limit 5"
@@ -827,7 +829,7 @@ mod tests {
             measures: s(&["Inscriptions"]),
             group_by: s(&["Faculté"]),
             filter: s(&["SEMESTRE=2025A", "faculte=FBM"]),
-            segments: s(&["périmètre du cube"]),
+            segments: s(&["étudiants réguliers"]),
             arrange: s(&["Faculte:desc"]),
             ..Args::default()
         };
@@ -835,7 +837,7 @@ mod tests {
         assert_eq!(t.body["measures"], json!(["etudiants.inscriptions"]));
         assert_eq!(t.body["dimensions"], json!(["etudiants.faculte"]));
         assert_eq!(t.body["filters"][0]["member"], "etudiants.semestre");
-        assert_eq!(t.body["segments"], json!(["etudiants.detail"]));
+        assert_eq!(t.body["segments"], json!(["etudiants.reguliers"]));
         assert_eq!(t.body["order"][0]["member"], "etudiants.faculte");
         assert!(t.notes.is_empty());
     }
@@ -873,7 +875,7 @@ mod tests {
         );
         assert!(msg.contains("unknown segment 'total'"), "{msg}");
         assert!(
-            msg.contains("--measure effectif_rg --segment detail"),
+            msg.contains("--measure effectif_rg --segment reguliers"),
             "{msg}"
         );
     }
@@ -887,7 +889,7 @@ mod tests {
     }
 
     #[test]
-    fn test_translate_missing_mandatory_filter() {
+    fn test_translate_missing_required_filter() {
         let a = Args {
             measures: s(&["effectif_rg"]),
             group_by: s(&["semestre"]),
