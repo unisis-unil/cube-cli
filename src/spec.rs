@@ -335,7 +335,7 @@ Claude Code: claude mcp add cube -- cube mcp serve",
         examples: &[
             "cube mcp serve",
             "cube mcp serve --dev",
-            "cube mcp serve --service https://semantic.internal",
+            "cube mcp serve --service https://semantic.unisis.ch",
         ],
         effects: &[
             "Reads JSON-RPC requests on standard input and answers on standard output, until \

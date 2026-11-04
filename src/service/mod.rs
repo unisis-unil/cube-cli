@@ -123,7 +123,7 @@ impl Service {
         let base = url.trim_end_matches('/').to_string();
         if !(base.starts_with("https://") || base.starts_with("http://")) {
             return Err(CubeError::user(format!(
-                "Invalid service URL: '{url}'. Expected form: --service https://semantic.internal"
+                "Invalid service URL: '{url}'. Expected form: --service https://semantic.unisis.ch"
             )));
         }
         let label = target.label();

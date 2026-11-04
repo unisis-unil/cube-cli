@@ -60,9 +60,9 @@ Chaque ligne a son service `semantic`. `cube` lit PROD par défaut.
 
 | Ligne | Option | URL du service |
 |-------|--------|----------------|
-| PROD | (défaut) | `https://semantic.internal` |
-| DEV | `--dev` | `https://semantic-dev.internal` |
-| TST | `--tst` | `https://semantic-tst.internal` |
+| PROD | (défaut) | `https://semantic.unisis.ch` |
+| DEV | `--dev` | `https://semantic-dev.unisis.ch` |
+| TST | `--tst` | `https://semantic-tst.unisis.ch` |
 
 `--dev` et `--tst` s'excluent. L'option `--service <url>`, puis la variable
 `CUBE_SERVICE_URL`, remplacent l'URL de la ligne (une valeur vide compte comme absente) ;

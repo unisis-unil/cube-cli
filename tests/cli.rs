@@ -5,9 +5,9 @@ use assert_cmd::Command;
 use predicates::prelude::*;
 use serde_json::Value;
 
-const PROD_URL: &str = "https://semantic.internal";
-const DEV_URL: &str = "https://semantic-dev.internal";
-const TST_URL: &str = "https://semantic-tst.internal";
+const PROD_URL: &str = "https://semantic.unisis.ch";
+const DEV_URL: &str = "https://semantic-dev.unisis.ch";
+const TST_URL: &str = "https://semantic-tst.unisis.ch";
 
 fn cube() -> Command {
     let mut c = Command::cargo_bin("cube").unwrap();
