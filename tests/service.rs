@@ -712,6 +712,7 @@ fn test_service_without_token_and_without_gcloud() {
         .env("CUBE_SERVICE_URL", &svc.url)
         .env_remove("CUBE_SERVICE_TOKEN")
         .env("PATH", "/nonexistent")
+        .env("HOME", "/nonexistent-home")
         .args(["schema"])
         .output()
         .unwrap();
@@ -802,4 +803,109 @@ fn test_service_no_line_note_without_line_flag() {
     let output = svc.cmd().args(["schema", "etudiants"]).output().unwrap();
     assert!(output.status.success());
     assert!(!String::from_utf8_lossy(&output.stderr).contains("has no effect"));
+}
+
+/// Signed-looking identity tokens that expire in 2100.
+#[cfg(unix)]
+const JWT_A: &str = "eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjQxMDI0NDQ4MDAsIm4iOiJhIn0.sig";
+#[cfg(unix)]
+const JWT_B: &str = "eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjQxMDI0NDQ4MDAsIm4iOiJiIn0.sig";
+
+/// Fake gcloud that prints `token` and counts its runs in `<dir>/runs`.
+#[cfg(unix)]
+fn fake_gcloud(dir: &std::path::Path, token: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let gcloud = dir.join("gcloud");
+    let script = format!(
+        "#!/bin/sh\necho x >> '{}/runs'\necho '{token}'\n",
+        dir.display()
+    );
+    std::fs::write(&gcloud, script).unwrap();
+    std::fs::set_permissions(&gcloud, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+fn gcloud_runs(dir: &std::path::Path) -> usize {
+    std::fs::read_to_string(dir.join("runs"))
+        .map(|s| s.lines().count())
+        .unwrap_or(0)
+}
+
+#[cfg(unix)]
+#[test]
+fn test_service_token_cached_between_runs() {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    fake_gcloud(bin.path(), JWT_A);
+    let svc = nominal();
+    for _ in 0..2 {
+        let output = Command::cargo_bin("cube")
+            .unwrap()
+            .env("CUBE_SERVICE_URL", &svc.url)
+            .env_remove("CUBE_SERVICE_TOKEN")
+            .env("PATH", bin.path())
+            .env("HOME", home.path())
+            .args(["schema"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+    }
+    assert_eq!(gcloud_runs(bin.path()), 1);
+    let bearer = format!("Bearer {JWT_A}");
+    assert!(svc
+        .requests()
+        .iter()
+        .all(|r| r.authorization.as_deref() == Some(bearer.as_str())));
+    let cache = home.path().join(".unisis-cube").join("identity-token");
+    let mode = std::fs::metadata(&cache).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+#[cfg(unix)]
+#[test]
+fn test_service_refused_cached_token_is_replaced() {
+    let bin = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join(".unisis-cube");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("identity-token"), JWT_A).unwrap();
+    fake_gcloud(bin.path(), JWT_B);
+    let refused = format!("Bearer {JWT_A}");
+    let ok = catalog_json();
+    let svc = FakeService::start(move |r| {
+        if r.authorization.as_deref() == Some(refused.as_str()) {
+            (401, json!({"error": "token expired"}).to_string())
+        } else {
+            (200, ok.clone())
+        }
+    });
+    let output = Command::cargo_bin("cube")
+        .unwrap()
+        .env("CUBE_SERVICE_URL", &svc.url)
+        .env_remove("CUBE_SERVICE_TOKEN")
+        .env("PATH", bin.path())
+        .env("HOME", home.path())
+        .args(["schema"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let auth: Vec<String> = svc
+        .requests()
+        .into_iter()
+        .map(|r| r.authorization.unwrap())
+        .collect();
+    assert_eq!(
+        auth,
+        vec![format!("Bearer {JWT_A}"), format!("Bearer {JWT_B}")]
+    );
+    assert_eq!(gcloud_runs(bin.path()), 1);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("identity-token")).unwrap(),
+        JWT_B
+    );
 }

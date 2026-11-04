@@ -12,7 +12,8 @@ const TST_URL: &str = "https://semantic-tst.internal";
 fn cube() -> Command {
     let mut c = Command::cargo_bin("cube").unwrap();
     c.env_remove("CUBE_SERVICE_URL")
-        .env_remove("CUBE_SERVICE_TOKEN");
+        .env_remove("CUBE_SERVICE_TOKEN")
+        .env("HOME", "/nonexistent-home");
     c
 }
 

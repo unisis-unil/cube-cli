@@ -80,7 +80,9 @@ cube --service https://hote:8443 schema
 Chaque appel porte `Authorization: Bearer <jeton>`. Le jeton vient de
 `CUBE_SERVICE_TOKEN` s'il est défini (applications, tests), sinon de
 `gcloud auth print-identity-token` (compte UNIL, après `gcloud auth login`). Le jeton
-n'est jamais affiché.
+de gcloud est gardé dans `~/.unisis-cube/identity-token` (droits 600) et réutilisé
+jusqu'à 5 minutes avant son expiration ; si le service le refuse, `cube` en redemande un
+à gcloud. Le jeton n'est jamais affiché.
 
 Le service n'admet que les adresses UNIL (hors du campus : VPN UNIL) et les jetons Google
 des personnes du groupe `ducklake@unisis.ch` ; un jeton d'application est refusé.

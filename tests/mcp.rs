@@ -232,7 +232,8 @@ fn test_mcp_token_is_read_at_each_call() {
     let mut cmd = Command::cargo_bin("cube").unwrap();
     cmd.env("CUBE_SERVICE_URL", &svc.url)
         .env_remove("CUBE_SERVICE_TOKEN")
-        .env("PATH", dir.path());
+        .env("PATH", dir.path())
+        .env("HOME", "/nonexistent-home");
     let a = session(
         &mut cmd,
         &[call(1, "schema", json!({})), call(2, "schema", json!({}))],

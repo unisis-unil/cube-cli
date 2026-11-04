@@ -2,17 +2,20 @@
 //! `semantic` service of the selected line (PROD by default, `--dev`, `--tst`).
 //!
 //! URL: global option `--service <url>`, else `CUBE_SERVICE_URL`, else the table of lines.
-//! Token: `CUBE_SERVICE_TOKEN`, else `gcloud auth print-identity-token`.
+//! Token: `CUBE_SERVICE_TOKEN`, else the cached gcloud token, else
+//! `gcloud auth print-identity-token`.
 
 pub mod args;
 pub mod compat;
 pub mod names;
 pub mod query;
 pub mod schema;
+mod token;
 
 use anyhow::Result;
-use reqwest::blocking::{Client, RequestBuilder};
+use reqwest::blocking::{Client, RequestBuilder, Response};
 use serde_json::{json, Value};
+use std::cell::{Cell, RefCell};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -101,14 +104,15 @@ impl Target {
 enum TokenSource {
     Env,
     Gcloud,
+    Cached,
 }
 
 pub struct Service {
     base: String,
     label: String,
     prefix: String,
-    token: String,
-    source: TokenSource,
+    token: RefCell<String>,
+    source: Cell<TokenSource>,
     http: Client,
 }
 
@@ -132,8 +136,8 @@ impl Service {
             base,
             label,
             prefix: target.command_prefix(),
-            token,
-            source,
+            token: RefCell::new(token),
+            source: Cell::new(source),
             http,
         })
     }
@@ -168,9 +172,8 @@ impl Service {
         u
     }
 
-    fn send(&self, req: RequestBuilder) -> Result<Value> {
-        let resp = req
-            .bearer_auth(&self.token)
+    fn dispatch(&self, req: RequestBuilder) -> Result<Response> {
+        req.bearer_auth(self.token.borrow().as_str())
             .header(reqwest::header::ACCEPT, "application/json")
             .send()
             .map_err(|e| {
@@ -179,7 +182,27 @@ impl Service {
                     Kind::Unreachable,
                     format!("Service unreachable ({}): {e}. {VPN_HINT}", self.label),
                 )
-            })?;
+            })
+    }
+
+    fn send(&self, req: RequestBuilder) -> Result<Value> {
+        let again = if self.source.get() == TokenSource::Cached {
+            req.try_clone()
+        } else {
+            None
+        };
+        let mut resp = self.dispatch(req)?;
+        // A cached token can be revoked before its expiry: get a new one and retry once.
+        if resp.status().as_u16() == 401 {
+            if let Some(req) = again {
+                token::clear();
+                let fresh = gcloud_token(&self.label)?;
+                token::write(&fresh);
+                *self.token.borrow_mut() = fresh;
+                self.source.set(TokenSource::Gcloud);
+                resp = self.dispatch(req)?;
+            }
+        }
         let status = resp.status().as_u16();
         let text = resp.text().unwrap_or_default();
         let body: Option<Value> = serde_json::from_str(&text).ok();
@@ -190,7 +213,7 @@ impl Service {
                 .and_then(Value::as_str)
                 .map(str::to_string)
                 .unwrap_or_else(|| text.trim().chars().take(300).collect());
-            let mut err = http_error(status, &msg, self.source, &self.label);
+            let mut err = http_error(status, &msg, self.source.get(), &self.label);
             if let Some(ce) = err.downcast_mut::<CubeError>() {
                 let near = body
                     .as_ref()
@@ -222,8 +245,8 @@ impl Service {
     }
 }
 
-/// Token: `CUBE_SERVICE_TOKEN` when present, else `gcloud auth print-identity-token`.
-/// gcloud's output is never printed nor logged.
+/// Token: `CUBE_SERVICE_TOKEN` when present, else the cached token, else
+/// `gcloud auth print-identity-token`, then cached.
 fn obtain_token(label: &str) -> Result<(String, TokenSource)> {
     if let Ok(t) = std::env::var(TOKEN_ENV) {
         let t = t.trim().to_string();
@@ -231,6 +254,16 @@ fn obtain_token(label: &str) -> Result<(String, TokenSource)> {
             return Ok((t, TokenSource::Env));
         }
     }
+    if let Some(t) = token::read() {
+        return Ok((t, TokenSource::Cached));
+    }
+    let t = gcloud_token(label)?;
+    token::write(&t);
+    Ok((t, TokenSource::Gcloud))
+}
+
+/// gcloud's output is never printed nor logged.
+fn gcloud_token(label: &str) -> Result<String> {
     let output = Command::new("gcloud")
         .args(["auth", "print-identity-token"])
         .stdin(Stdio::null())
@@ -260,7 +293,7 @@ fn obtain_token(label: &str) -> Result<(String, TokenSource)> {
             ),
         ));
     }
-    Ok((token, TokenSource::Gcloud))
+    Ok(token)
 }
 
 /// Service HTTP error to a cube-cli error.
@@ -277,7 +310,7 @@ fn http_error(status: u16, msg: &str, source: TokenSource, label: &str) -> anyho
                     "The token in {TOKEN_ENV} is missing or refused by the service ({label}, 401). \
                      Check it, or unset {TOKEN_ENV} to use gcloud."
                 ),
-                TokenSource::Gcloud => format!(
+                TokenSource::Gcloud | TokenSource::Cached => format!(
                     "Google identity token missing or refused by the service ({label}, 401). \
                      Run '{GCLOUD_LOGIN}' with your UNIL account, check that \
                      '{GCLOUD_TOKEN}' prints a token, then retry."

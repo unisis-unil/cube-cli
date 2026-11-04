@@ -33,7 +33,8 @@ MESSAGE FOR LLM / AI AGENTS
 
 AUTHENTICATION:
     Token: CUBE_SERVICE_TOKEN, else 'gcloud auth print-identity-token'
-    (run 'gcloud auth login' with your UNIL account first).";
+    (run 'gcloud auth login' with your UNIL account first). The gcloud token is
+    kept in ~/.unisis-cube/identity-token (mode 600) until 5 minutes before it expires.";
 
 /// Help texts (summaries, options, examples, effects) come from `spec::ACTIONS`.
 #[derive(Parser)]
