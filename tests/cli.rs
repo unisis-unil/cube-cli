@@ -7,7 +7,6 @@ use serde_json::Value;
 
 const PROD_URL: &str = "https://semantic.unisis.ch";
 const DEV_URL: &str = "https://semantic-dev.unisis.ch";
-const TST_URL: &str = "https://semantic-tst.unisis.ch";
 
 fn cube() -> Command {
     let mut c = Command::cargo_bin("cube").unwrap();
@@ -71,11 +70,10 @@ fn test_help_lists_lines() {
         .assert()
         .success()
         .stdout(predicate::str::contains("--dev"))
-        .stdout(predicate::str::contains("--tst"))
         .stdout(predicate::str::contains("--service"))
         .stdout(predicate::str::contains(PROD_URL))
         .stdout(predicate::str::contains(DEV_URL))
-        .stdout(predicate::str::contains(TST_URL));
+        .stdout(predicate::str::contains("semantic-tst").not());
 }
 
 #[test]
@@ -232,30 +230,21 @@ fn test_line_dev() {
 }
 
 #[test]
-fn test_line_tst() {
-    let msg = unauthorized_message(cube().arg("--tst"));
-    assert!(msg.contains(&format!("line TST, {TST_URL}")), "{msg}");
+fn test_line_tst_is_gone() {
+    let output = cube().args(["--tst", "schema"]).output().unwrap();
+    let err = error_of(&output);
+    assert!(err["message"].as_str().unwrap().contains("--tst"));
 }
 
 #[test]
 fn test_line_flag_after_subcommand() {
     let output = cube()
         .env("PATH", "/nonexistent")
-        .args(["schema", "--tst"])
+        .args(["schema", "--dev"])
         .output()
         .unwrap();
     let msg = error_of(&output)["message"].as_str().unwrap().to_string();
-    assert!(msg.contains("line TST"), "{msg}");
-}
-
-#[test]
-fn test_line_dev_and_tst_conflict() {
-    let output = cube().args(["--dev", "--tst", "schema"]).output().unwrap();
-    let err = error_of(&output);
-    assert!(err["message"]
-        .as_str()
-        .unwrap()
-        .contains("cannot be used with"));
+    assert!(msg.contains("line DEV"), "{msg}");
 }
 
 #[test]

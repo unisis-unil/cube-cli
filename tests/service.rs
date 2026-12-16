@@ -777,11 +777,11 @@ fn test_service_flag_beats_env_and_line() {
 #[test]
 fn test_service_env_beats_line() {
     let svc = nominal();
-    let output = svc.cmd().args(["--tst", "schema"]).output().unwrap();
+    let output = svc.cmd().args(["--dev", "schema"]).output().unwrap();
     result_of(&output);
     assert_eq!(svc.requests()[0].path, "/catalog");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("--tst has no effect"));
+    assert!(stderr.contains("--dev has no effect"));
     assert!(stderr.contains(&format!("CUBE_SERVICE_URL={}, snapshot 42", svc.url)));
 }
 

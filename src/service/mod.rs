@@ -1,5 +1,5 @@
 //! Access to the UNISIS DuckLake lake: `schema`, `query` and `sql` go through the HTTP
-//! `semantic` service of the selected line (PROD by default, `--dev`, `--tst`).
+//! `semantic` service of the selected line (PROD by default, `--dev`).
 //!
 //! URL: global option `--service <url>`, else `CUBE_SERVICE_URL`, else the table of lines.
 //! Token: `CUBE_SERVICE_TOKEN`, else the cached gcloud token, else
@@ -88,7 +88,7 @@ impl Target {
         }
     }
 
-    /// Warning when `--dev` or `--tst` has no effect because a URL is given.
+    /// Warning when `--dev` has no effect because a URL is given.
     pub fn ignored_line_flag(&self) -> Option<String> {
         let flag = self.line.flag()?;
         (self.origin != Origin::Line).then(|| {
@@ -531,12 +531,12 @@ mod tests {
         assert_eq!((t.url.as_str(), t.origin), ("https://env", Origin::Env));
         assert!(t.ignored_line_flag().is_none());
 
-        let t = Target::from_sources(Line::Tst, Some("https://flag"), Some("https://env"));
+        let t = Target::from_sources(Line::Dev, Some("https://flag"), Some("https://env"));
         assert_eq!((t.url.as_str(), t.origin), ("https://flag", Origin::Flag));
         assert!(t
             .ignored_line_flag()
             .unwrap()
-            .contains("--tst has no effect"));
+            .contains("--dev has no effect"));
         assert_eq!(t.command_prefix(), "cube --service https://flag");
         assert_eq!(
             Target::from_sources(Line::Dev, None, None).command_prefix(),
