@@ -26,7 +26,7 @@ pub type Runner = fn(&[String]) -> Value;
 /// Server session: global options of every call, service label, command runner.
 #[derive(Clone)]
 pub struct Session {
-    /// Global options (`--dev`, `--service <url>`) put before each command.
+    /// Global options (`--dev`, `--tst`, `--service <url>`) put before each command.
     pub globals: Vec<String>,
     /// Line and URL of the service, for the instructions.
     pub service: String,
@@ -235,7 +235,7 @@ pub fn command_args(action: &ActionSpec, args: &Map<String, Value>) -> Result<Ve
         let name = key.trim_start_matches("--").replace('_', "-");
         let Some(p) = action.mcp_params().find(|p| p.name == name) else {
             let hint = match name.as_str() {
-                "dev" | "service" => format!(
+                "dev" | "tst" | "service" => format!(
                     " --{name} holds for the whole session: it is an option of 'cube mcp serve'."
                 ),
                 "format" => " Every result is the JSON envelope.".to_string(),

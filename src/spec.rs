@@ -104,6 +104,11 @@ pub static GLOBALS: &[Param] = &[
         value: ValueKind::Boolean,
         ..text_opt("dev", "Read the DEV line of the lake instead of PROD")
     },
+    Param {
+        kind: ParamKind::Flag,
+        value: ValueKind::Boolean,
+        ..text_opt("tst", "Read the TST line of the lake instead of PROD")
+    },
     text_opt(
         "service",
         "URL of the 'semantic' service (https://host:port); replaces the URL of the line. \
@@ -324,7 +329,7 @@ take their tools from MCP. The tools schema, query and sql come from the same de
 as the commands: an argument carries the name of the option (\"group-by\"), a list option
 takes an array, and a result is the command's JSON envelope, as text. An error sets
 isError and keeps the corrective message. The skill is sent as the server instructions.
---dev and --service hold for the whole session; the token is read at each call.
+--dev, --tst and --service hold for the whole session; the token is read at each call.
 Claude Code: claude mcp add cube -- cube mcp serve",
         params: &[],
         examples: &[
@@ -651,7 +656,7 @@ mod tests {
     fn test_mcp_input_schema_has_no_format_nor_globals() {
         let s = find(&["query"]).unwrap().mcp_input_schema();
         let props = s["properties"].as_object().unwrap();
-        for gone in ["format", "dev", "service"] {
+        for gone in ["format", "dev", "tst", "service"] {
             assert!(!props.contains_key(gone), "{gone}");
         }
         assert_eq!(s["required"], json!(["cube"]));

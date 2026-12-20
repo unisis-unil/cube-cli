@@ -7,7 +7,7 @@ CLI pour interroger les cubes de la plateforme **UNISIS S3** (Statistiques en Se
 - **Catalogue et exploration** — Parcours progressif des cubes disponibles, avec recherche par regex insensible aux accents
 - **Requêtes structurées** — Mesures, dimensions, filtres, segments, tri et limite via des flags typés (pas besoin d'écrire du SQL)
 - **SQL en lecture seule** — Sur les tables du lac, pour le groupe UNISIS
-- **Deux lignes** — PROD par défaut, DEV sur option
+- **Trois lignes** — PROD par défaut, DEV et TST sur option
 - **Serveur MCP** — `cube mcp serve` sert `schema`, `query` et `sql` comme outils MCP
 
 ## Prérequis
@@ -62,16 +62,16 @@ Chaque ligne a son service `semantic`. `cube` lit PROD par défaut.
 |-------|--------|----------------|
 | PROD | (défaut) | `https://semantic.unisis.ch` |
 | DEV | `--dev` | `https://semantic-dev.unisis.ch` |
+| TST | `--tst` | `https://semantic-tst.unisis.ch` |
 
-L'option `--service <url>`, puis la variable `CUBE_SERVICE_URL`, remplacent l'URL de la
-ligne (une valeur vide compte comme absente) ; `--dev` donné en même temps est alors sans
-effet, et `cube` le signale sur stderr. La ligne TST (`--tst`) n'existe plus depuis le
-17.12.2026 : seul le lac garde une ligne de test, sans service `semantic`.
+`--dev` et `--tst` s'excluent. L'option `--service <url>`, puis la variable
+`CUBE_SERVICE_URL`, remplacent l'URL de la ligne (une valeur vide compte comme absente) ;
+`--dev` ou `--tst` donné en même temps est alors sans effet, et `cube` le signale sur stderr.
 
 ```bash
 cube schema                    # PROD
 cube --dev schema              # DEV
-cube --dev query etudiants --measure etudiants --filter semestre=2025A
+cube --tst query etudiants --measure etudiants --filter semestre=2025A
 cube --service https://hote:8443 schema
 ```
 
@@ -218,7 +218,7 @@ MCP (Model Context Protocol, JSON-RPC 2.0 sur stdin et stdout, une ligne par mes
   `isError: true` et garde le message correcteur.
 - Le skill passe dans les `instructions` de `initialize`, précédé de la correspondance
   entre commandes et outils.
-- `--dev` et `--service` valent pour toute la session ; le jeton est relu à
+- `--dev`, `--tst` et `--service` valent pour toute la session ; le jeton est relu à
   chaque appel.
 - `feedback`, `clean` et `skill` ne sont pas servis : ils agissent sur le monde ou sur le
   poste.

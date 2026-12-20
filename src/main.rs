@@ -40,8 +40,11 @@ AUTHENTICATION:
 #[derive(Parser)]
 #[command(name = "cube", version, about = ABOUT, long_about = LONG_ABOUT)]
 struct Cli {
-    #[arg(long, global = true)]
+    #[arg(long, global = true, conflicts_with = "tst")]
     dev: bool,
+
+    #[arg(long, global = true)]
+    tst: bool,
 
     #[arg(long, global = true, value_name = "URL")]
     service: Option<String>,
@@ -216,7 +219,7 @@ fn run(cli: Cli, command: Commands) -> anyhow::Result<(Outcome, Format)> {
     let (path, raw_format) = command.path_and_format();
     let action = spec::find(path).expect("every command is in spec::ACTIONS");
     let format = Format::resolve(raw_format, &spec::formats(action))?;
-    let line = Line::from_flags(cli.dev);
+    let line = Line::from_flags(cli.dev, cli.tst);
     let outcome = match command {
         Commands::Feedback { message, .. } => commands::feedback::run(message.as_deref(), line)?,
         Commands::Clean { yes, .. } => commands::clean::run(yes)?,
@@ -298,10 +301,13 @@ fn serve_mcp(cli: &Cli) -> ExitCode {
     if cli.dev {
         globals.push("--dev".to_string());
     }
+    if cli.tst {
+        globals.push("--tst".to_string());
+    }
     if let Some(url) = &cli.service {
         globals.push(format!("--service={url}"));
     }
-    let target = Target::resolve(Line::from_flags(cli.dev), cli.service.as_deref());
+    let target = Target::resolve(Line::from_flags(cli.dev, cli.tst), cli.service.as_deref());
     if let Some(warning) = target.ignored_line_flag() {
         eprintln!("{warning}");
     }

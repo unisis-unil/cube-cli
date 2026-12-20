@@ -1,9 +1,10 @@
-//! Lines of the UNISIS lake (PROD, DEV): each has its `semantic` service and its bucket.
+//! Lines of the UNISIS lake (PROD, DEV, TST): each has its `semantic` service and its bucket.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Line {
     Prod,
     Dev,
+    Tst,
 }
 
 pub struct LineSpec {
@@ -18,7 +19,7 @@ pub struct LineSpec {
 }
 
 /// Table of lines: the only place to change a URL or a bucket.
-pub const LINES: [LineSpec; 2] = [
+pub const LINES: [LineSpec; 3] = [
     LineSpec {
         line: Line::Prod,
         name: "PROD",
@@ -33,15 +34,22 @@ pub const LINES: [LineSpec; 2] = [
         url: "https://semantic-dev.unisis.ch",
         bucket: "unisis-data-dev.unisis.ch",
     },
+    LineSpec {
+        line: Line::Tst,
+        name: "TST",
+        flag: Some("--tst"),
+        url: "https://semantic-tst.unisis.ch",
+        bucket: "unisis-data-tst.unisis.ch",
+    },
 ];
 
 impl Line {
-    /// Line selected by the global flag `--dev`.
-    pub fn from_flags(dev: bool) -> Line {
-        if dev {
-            Line::Dev
-        } else {
-            Line::Prod
+    /// Line selected by the global flags (`--dev` and `--tst` exclude each other; clap checks it).
+    pub fn from_flags(dev: bool, tst: bool) -> Line {
+        match (dev, tst) {
+            (true, _) => Line::Dev,
+            (_, true) => Line::Tst,
+            _ => Line::Prod,
         }
     }
 
@@ -89,7 +97,7 @@ mod tests {
 
     #[test]
     fn test_every_line_has_a_spec() {
-        for line in [Line::Prod, Line::Dev] {
+        for line in [Line::Prod, Line::Dev, Line::Tst] {
             assert!(line.default_url().starts_with("https://"));
             assert!(!line.bucket().is_empty());
         }
@@ -97,8 +105,9 @@ mod tests {
 
     #[test]
     fn test_from_flags() {
-        assert_eq!(Line::from_flags(false), Line::Prod);
-        assert_eq!(Line::from_flags(true), Line::Dev);
+        assert_eq!(Line::from_flags(false, false), Line::Prod);
+        assert_eq!(Line::from_flags(true, false), Line::Dev);
+        assert_eq!(Line::from_flags(false, true), Line::Tst);
     }
 
     #[test]
@@ -107,6 +116,6 @@ mod tests {
         for s in &LINES {
             assert!(h.contains(s.name) && h.contains(s.url));
         }
-        assert!(h.contains("--dev"));
+        assert!(h.contains("--tst"));
     }
 }
